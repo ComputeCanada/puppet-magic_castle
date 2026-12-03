@@ -3,6 +3,16 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased]
+
+### Added
+
+- Added global and tag-based class exclusions with `*` patterns, sharing class selection between classification and host discovery.
+
+### Changed
+
+- Added `magic_castle::site::include` and `magic_castle::site::tags::include`, retaining `all` and `tags` as deprecated aliases.
+
 ## [16.2.0] 2026-11-25
 
 ### Added
