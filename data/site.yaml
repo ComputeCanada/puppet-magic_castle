@@ -4,10 +4,18 @@ lookup_options:
     merge: 'first'
   magic_castle::site::tags:
     merge: 'hash'
+  magic_castle::site::include:
+    merge: 'first'
+  magic_castle::site::tags::include:
+    merge: 'hash'
+  magic_castle::site::exclude:
+    merge: 'unique'
+  magic_castle::site::tags::exclude:
+    merge: 'deep'
   terraform:
     merge: 'hash'
 
-magic_castle::site::all:
+magic_castle::site::include:
   - profile::freeipa
   - profile::base
   - profile::consul
@@ -19,7 +27,7 @@ magic_castle::site::all:
   - profile::mail
   - yum_cron
 
-magic_castle::site::tags:
+magic_castle::site::tags::include:
   dtn:
     - profile::globus
     - profile::nfs

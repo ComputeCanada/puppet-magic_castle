@@ -86,96 +86,171 @@ initial boot.
 
 ### parameters
 
-| Variable        | Description                                                                            | Type                |
-| :-------------- | :------------------------------------------------------------------------------------- | :-----------------  |
-| `all`           | List of classes that are included by all instances                                     | Array[String]       |
-| `tags`          | Mapping tag-classes - instances that **have** the tag include the classes              | Hash[Array[String]] |
-| `enable_chaos`  | Shuffle class inclusion order - used for debugging purposes                            | Boolean             |
+| Variable | Description | Type |
+| :------- | :---------- | :--- |
+| `include` | Classes included on all instances | Array[String] |
+| `exclude` | Class names or patterns excluded on all instances | Array[String] |
+| `tags::include` | Classes included when the instance has the corresponding tag | Hash[String, Array[String]] |
+| `tags::exclude` | Class names or patterns excluded when the instance has the corresponding tag | Hash[String, Array[String]] |
+| `enable_chaos` | Shuffle the effective class inclusion order for debugging | Boolean |
+
+These are Hiera settings read by the classifier, rather than Puppet class parameters.
+The classifier combines global inclusions with inclusions for every tag on the instance,
+then removes any class matching a global exclusion or an exclusion for any matching tag.
+Exclusions always win, even when another tag includes the same class. Duplicate classes
+are included only once. Chaos shuffling happens after selection.
+
+Inclusions use explicit class names. Exclusions accept exact names and `*` patterns.
+Patterns match the whole class name; `*` matches zero or more characters, including `::`.
+All other characters are literal. For example, `profile::jupyterhub::*` matches descendants
+such as `profile::jupyterhub::hub::keytab`, but not `profile::jupyterhub` itself.
+
+The global inclusion list uses `first` merging: a user list replaces the defaults.
+Tag inclusions use `hash` merging: overriding a tag replaces its entire list while
+other default tags are retained. Global exclusions use `unique` merging, and tag
+exclusions use `deep` merging so lists accumulate across Hiera levels. Prefer exclusions
+to copying a default tag definition when removing optional classes; upstream additions
+to that tag will then continue to apply.
+
+`magic_castle::site::all` and `magic_castle::site::tags` are deprecated aliases for
+`magic_castle::site::include` and `magic_castle::site::tags::include`, respectively.
+Legacy settings still work and emit a deprecation warning. The classifier checks for
+legacy settings first: `all`, when present, replaces the global inclusion list, and
+legacy `tags` entries override matching entries in `tags::include` while retaining
+other tags. This precedence applies even when a replacement is also configured.
+Built-in defaults are defined under `include` and `tags::include`. Remove the legacy
+keys when migrating so the replacement settings take effect for those lists.
+
+Exclusions only filter direct classifier inclusions. Another class can still include
+an excluded class internally. Excluding a class does not stop or uninstall resources
+managed during previous Puppet runs. For example, Mokey is included internally by
+FreeIPA and still uses `profile::freeipa::server::enable_mokey`.
+
+`profile::gethostnames_with_class` uses the same selection rules, evaluated against
+each instance's tags. Like other lookups during compilation, its Hiera settings come
+from the current compiling host; it does not evaluate another host's Hiera hierarchy.
 
 <details>
 <summary>default values</summary>
 
 ```yaml
-magic_castle::site::all:
+magic_castle::site::include:
+  - profile::freeipa
   - profile::base
   - profile::consul
   - profile::users::local
   - profile::sssd::client
-  - profile::mail
   - profile::prometheus::node_exporter
-  - swap_file
-magic_castle::site::tags:
+  - profile::rsyslog::client
+  - profile::volumes
+  - profile::mail
+  - yum_cron
+
+magic_castle::site::tags::include:
   dtn:
     - profile::globus
-    - profile::nfs::client
-    - profile::freeipa::client
-    - profile::rsyslog::client
+    - profile::nfs
   login:
+    - motd
     - profile::fail2ban
-    - profile::cvmfs::client
     - profile::slurm::submitter
     - profile::ssh::hostbased_auth::client
-    - profile::nfs::client
-    - profile::freeipa::client
-    - profile::rsyslog::client
+    - profile::nfs
+    - profile::software_stack
+    - profile::swap
   mgmt:
     - mysql::server
-    - profile::freeipa::server
-    - profile::prometheus::server
+    - prometheus::server
+    - prometheus::alertmanager
     - profile::prometheus::slurm_exporter
+    - profile::prometheus::apache_exporter
     - profile::rsyslog::server
     - profile::squid::server
     - profile::slurm::controller
-    - profile::freeipa::mokey
     - profile::slurm::accounting
     - profile::accounts
+    - profile::nfs
+    - metrix::slurm_jobscripts
+    - profile::metrix
+    - profile::swap
   node:
-    - profile::cvmfs::client
     - profile::gpu
     - profile::jupyterhub::node
     - profile::slurm::node
     - profile::ssh::hostbased_auth::client
     - profile::ssh::hostbased_auth::server
     - profile::prometheus::slurm_job_exporter
-    - profile::nfs::client
-    - profile::freeipa::client
-    - profile::rsyslog::client
+    - profile::nfs
+    - profile::software_stack
   nfs:
-    - profile::nfs::server
+    - profile::nfs
     - profile::cvmfs::alien_cache
   proxy:
     - profile::jupyterhub::hub
+    - profile::jupyterhub::hub::keytab
     - profile::reverse_proxy
-    - profile::freeipa::client
-    - profile::rsyslog::client
+    - profile::prometheus::caddy_exporter
   efa:
     - profile::efa
+  puppet:
+    - profile::puppetserver
+    - profile::swap
+magic_castle::site::exclude: []
+magic_castle::site::tags::exclude: {}
+magic_castle::site::enable_chaos: false
 ```
 </details>
 
 <details>
-<summary>example 1: enabling CephFS client in a complete Magic Castle cluster</summary>
+<summary>example 1: omit JupyterHub profiles while inheriting default roles</summary>
 
 ```yaml
-magic_castle::site::tags:
+magic_castle::site::exclude:
+  - 'profile::jupyterhub::*'
+```
+
+This prevents direct inclusion of the hub, keytab, and node profiles on new deployments.
+For existing deployments, stop and disable the hub service separately. Review the
+Jupyter reverse-proxy route, root redirect, and any links to Jupyter when removing it.
+</details>
+
+<details>
+<summary>example 2: exclude a class only on instances with a particular tag</summary>
+
+```yaml
+magic_castle::site::tags::exclude:
+  node:
+    - profile::jupyterhub::node
+```
+
+This exclusion applies whenever the instance has the `node` tag, even if another tag
+also includes the class.
+</details>
+
+<details>
+<summary>example 3: enable CephFS client with an additional tag</summary>
+
+```yaml
+magic_castle::site::tags::include:
   cephfs:
     - profile::ceph::client
 ```
-Require adding `cephfs` tag  in `main.tf` to all instances that should mount the Ceph fileystem.
+
+Add the `cephfs` tag in `main.tf` to instances that should mount the Ceph filesystem.
 </details>
 
 <details>
-<summary>example 2: barebone Slurm cluster with external LDAP authentication</summary>
+<summary>example 4: barebone Slurm cluster with external LDAP authentication</summary>
 
 ```yaml
-magic_castle::site::all:
+magic_castle::site::include:
   - profile::base
   - profile::consul
   - profile::sssd::client
   - profile::users::local
   - swap_file
 
-magic_castle::site::tags:
+magic_castle::site::tags::include:
   mgmt:
     - profile::slurm::controller
     - profile::nfs::server
