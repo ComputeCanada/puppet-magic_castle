@@ -19,7 +19,7 @@ lookup_options:
   yum_cron::extra_configs:
     merge: 'deep'
 
-profile::base::version: 16.0.3
+profile::base::version: 16.2.0
 profile::base::packages: []
 
 motd::content: ""
@@ -292,20 +292,20 @@ prometheus::alertmanager::extra_options: "--web.external-url=%{lookup('prometheu
 
 profile::squid::server::port: 3128
 profile::squid::server::cache_size: 4096
+profile::squid::server::cache_dir: /var/spool/squid
 profile::squid::server::cvmfs_acl_regex:
-  - '^(cvmfs-.*\.computecanada\.ca)$'
-  - '^(cvmfs-.*\.computecanada\.net)$'
-  - '^(object-.*\.cloud\.computecanada\.ca)$'
-  - '^(.*-cvmfs\.openhtc\.io)$'
-  - '^(cvmfs-.*\.genap\.ca)$'
-  - '^(.*s1\.eessi\.science)$'
+  - ^cvmfs-.*\.cern\.ch$
+  - ^cvmfs-s1.*\.opensciencegrid\.org$
+  - '^cvmfs-.*\.computecanada\.ca$'
+  - '^cvmfs-.*\.computecanada\.net$'
+  - '^object-.*\.cloud\.computecanada\.ca$'
+  - '^.*-cvmfs\.openhtc\.io$'
+  - '^cvmfs-.*\.genap\.ca$'
+  - '^.*s1\.eessi\.science$'
+  - '^jn-cvmfs-.*\.calculquebec\.ca$'
 
 profile::cvmfs::client::disable_autofs: "%{facts.is_unprivileged_container}"
 profile::cvmfs::client::quota_limit: 4096
-profile::cvmfs::client::repositories:
-  - software.eessi.io
-  - cvmfs-config.computecanada.ca
-  - soft.computecanada.ca
 profile::cvmfs::local_user::group: 'cvmfs-reserved'
 profile::cvmfs::local_user::uid: 13000004
 profile::cvmfs::local_user::gid: 8000131
@@ -315,6 +315,7 @@ profile::freeipa::mokey::enable_user_signup: true
 profile::freeipa::mokey::require_verify_admin: true
 
 profile::freeipa::server::id_start: 60001
+profile::freeipa::server::id_max: 260000
 profile::software_stack::min_uid: "%{alias('profile::freeipa::server::id_start')}"
 
 profile::slurm::base::slurm_version: '26.05'

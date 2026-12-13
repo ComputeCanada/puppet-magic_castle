@@ -4,7 +4,9 @@ class profile::cvmfs::client (
   Boolean $strict_mount = false,
   Array[String] $repositories = [],
   Array[String] $alien_cache_repositories = [],
+  String $alien_cache_repo_template = 'profile/cvmfs/alien_cache.conf.epp',
   String $cvmfs_root = '/cvmfs',
+  Boolean $prefetch_filebundles = false,
 ) {
   include profile::consul
   include profile::cvmfs::local_user
@@ -43,6 +45,20 @@ class profile::cvmfs::client (
     require => [Yumrepo['cvmfs-repo']],
   }
 
+  package { 'cvmfs-config-default':
+    ensure  => 'installed',
+    require => Yumrepo['cvmfs-repo'],
+  }
+
+  if 'cvmfs-config.computecanada.ca' in $repositories {
+    package { 'cvmfs-config-computecanada':
+      ensure   => 'installed',
+      provider => 'rpm',
+      require  => Package['cvmfs'],
+      source   => 'https://git.computecanada.ca/cc-cvmfs-public/cvmfs-config/-/raw/master/prod/RPM/cvmfs-config-computecanada-2.1.0-1.noarch.rpm',
+    }
+  }
+
   file { $cvmfs_root:
     ensure  => directory,
     seltype => 'root_t',
@@ -60,14 +76,15 @@ class profile::cvmfs::client (
     path    => '/etc/cvmfs/default.conf',
     line    => "  readonly CVMFS_MOUNT_DIR=${cvmfs_root}",
     match   => '^  readonly CVMFS_MOUNT_DIR=/cvmfs$',
-    require => Package['cvmfs']
+    require => Package['cvmfs'],
   }
 
   file { '/etc/cvmfs/default.local.ctmpl':
     content => epp('profile/cvmfs/default.local', {
-        'strict_mount' => $strict_mount ? { true => 'yes', false => 'no' }, # lint:ignore:selector_inside_resource
-        'quota_limit'  => $quota_limit,
-        'repositories' => $repositories + $alien_cache_repositories,
+        'strict_mount'         => $strict_mount ? { true => 'yes', false => 'no' }, # lint:ignore:selector_inside_resource
+        'prefetch_filebundles' => $prefetch_filebundles ? { true => 'yes', false => 'no' }, # lint:ignore:selector_inside_resource
+        'quota_limit'          => $quota_limit,
+        'repositories'         => $repositories + $alien_cache_repositories,
     }),
     notify  => Service['consul-template'],
     require => Package['cvmfs'], # 'cvmfs' packages provides /etc/cvmfs
@@ -75,7 +92,7 @@ class profile::cvmfs::client (
 
   $alien_cache_repositories.each |$repo| {
     file { "/etc/cvmfs/config.d/${repo}.conf":
-      content => epp('profile/cvmfs/alien_cache.conf.epp', {
+      content => epp($alien_cache_repo_template, {
           'alien_fs_root'     => $alien_fs_root,
           'alien_folder_name' => $alien_folder_name,
       }),
@@ -112,12 +129,11 @@ class profile::cvmfs::client (
         fstype  => 'cvmfs',
         options => 'ro,_netdev',
         require => [
-          Package['cvmfs'],
           File_line['cvmfs_default'],
         ],
       }
-      Package<| tag == profile::software_stack |> -> Mount["${cvmfs_root}/${repository}"]
     }
+    Package<| tag == profile::cvmfs::client |> ~> Mount<| tag == profile::cvmfs |>
   } else {
     file { '/etc/auto.master.d/cvmfs.autofs':
       notify  => Service['autofs'],
@@ -157,7 +173,7 @@ class profile::cvmfs::client (
         ],
       }
     }
-    Package<| tag == profile::software_stack |> ~> Service['autofs']
+    Package<| tag == profile::cvmfs::client |> ~> Service['autofs']
   }
 
   # Fix issue with BASH_ENV, SSH and lmod where

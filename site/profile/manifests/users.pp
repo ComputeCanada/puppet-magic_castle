@@ -48,24 +48,30 @@ define profile::users::ldap_group (
   Boolean $posix = true,
   Boolean $automember = false,
   Optional[Array[String]] $hbac_rules = undef,
+  Optional[Integer[1]] $gid = undef,
 ) {
-  $admin_password = lookup('profile::freeipa::server::admin_password')
-  $environment = ["IPA_ADMIN_PASSWD=${admin_password}"]
+  if !$posix and $gid != undef {
+    fail('gid cannot be used with a non-POSIX group')
+  }
+  if $gid != undef {
+    profile::validate_ldap_id($gid, "LDAP group ${name} gid")
+  }
+
   if $posix {
-    $arg = ''
+    $arg = $gid ? {
+      undef   => '',
+      default => "--gid=${gid}",
+    }
   }
   else {
     $arg = '--nonposix'
   }
-  exec { "ldap_group_${name}":
-    command     => "kinit_wrapper ipa group-add ${name} ${arg}",
-    environment => $environment,
-    path        => ['/bin', '/usr/bin', '/sbin','/usr/sbin'],
-    unless      => "getent group ${name}",
-    notify      => Exec['sss_cache -E'],
-    require     => [
+  profile::freeipa::admin_exec { "ldap_group_${name}":
+    command => "ipa group-add ${name} ${arg}",
+    unless  => "getent group ${name}",
+    notify  => Exec['sss_cache -E'],
+    require => [
       Exec['ipa-install'],
-      File['kinit_wrapper'],
     ],
   }
 
@@ -81,18 +87,13 @@ define profile::users::ldap_group (
         }
       ),
     }
-    exec { "group_rules_${name}":
-      command     => "kinit_wrapper ipa console /etc/ipa/group_rules_${name}.py",
+    profile::freeipa::admin_exec { "group_rules_${name}":
+      command     => "ipa console /etc/ipa/group_rules_${name}.py",
       refreshonly => true,
-      require     => [
-        File['kinit_wrapper'],
-      ],
-      environment => $environment,
-      path        => ['/bin', '/usr/bin', '/sbin','/usr/sbin'],
       subscribe   => [
         File["/etc/ipa/group_rules_${name}.py"],
-        Exec['hbac_rules'],
-        Exec["ldap_group_${name}"],
+        Profile::Freeipa::Admin_exec['hbac_rules'],
+        Profile::Freeipa::Admin_exec["ldap_group_${name}"],
       ],
     }
   }
@@ -104,42 +105,71 @@ define profile::users::ldap_user (
   Integer[0] $count = 1,
   Boolean $manage_password = true,
   Optional[String[1]] $passwd = undef,
+  Optional[String[1]] $idp_user_id = undef,
+  Optional[Integer[1]] $uid = undef,
+  Optional[Integer[1]] $gid = undef,
 ) {
-  $admin_password = lookup('profile::freeipa::server::admin_password')
+  if $idp_user_id != undef and $count > 1 {
+    fail('idp_user_id cannot be used with count > 1')
+  }
+  if $count > 0 {
+    if $uid != undef {
+      profile::validate_ldap_id($uid, "LDAP user ${name} uid", $count)
+    }
+    if $gid != undef {
+      profile::validate_ldap_id($gid, "LDAP user ${name} gid", $count)
+    }
+  }
+
   $group_args = join($groups.map |$group| { "--group ${group}" }, ' ')
   $sshpubkey_string = join($public_keys.map |$key| { "--sshpubkey '${key}'" }, ' ')
-  $cmd_args = "${group_args} ${$sshpubkey_string}"
+  $idp_args = $idp_user_id ? {
+    undef   => '',
+    default => shellquote("--idp-user-id=${idp_user_id}"),
+  }
+  $cmd_args = "${group_args} ${$sshpubkey_string} ${idp_args}"
   if $count > 1 {
     $page_size = 50
     $prefix = $name
     $exec_name = range(1, $count, $page_size).map |$i| {
-      "ldap_user_${name}_${i}-${min($i+$page_size, $count)}"
+      "ldap_user_${name}_${i}-${min($i + $page_size - 1, $count)}"
     }
     $command = range(1, $count, $page_size).map |$i| {
-      "ipa_create_user.py $(seq -f'${prefix}%0${length(String($count))}g' ${i} ${min($count, $i+$page_size)}) ${cmd_args}"
+      $uid_arg = $uid ? {
+        undef   => '',
+        default => "--uid=${uid + $i - 1}",
+      }
+      $gid_arg = $gid ? {
+        undef   => '',
+        default => "--gid=${gid + $i - 1}",
+      }
+      "ipa_create_user.py $(seq -f'${prefix}%0${length(String($count))}g' ${i} ${min($count, $i + $page_size - 1)}) ${cmd_args} ${uid_arg} ${gid_arg}"
     }
     $timeout = $page_size * 10
   } elsif $count == 1 {
     $exec_name = ["ldap_user_${name}"]
-    $command = ["ipa_create_user.py ${name} ${cmd_args}"]
+    $uid_arg = $uid ? {
+      undef   => '',
+      default => "--uid=${uid}",
+    }
+    $gid_arg = $gid ? {
+      undef   => '',
+      default => "--gid=${gid}",
+    }
+    $command = ["ipa_create_user.py ${name} ${cmd_args} ${uid_arg} ${gid_arg}"]
     $timeout = 10
   }
 
-  $environment = ["IPA_ADMIN_PASSWD=${admin_password}"]
-
   if $count > 0 {
     $exec_name.each |Integer $i, String $exec_name_i| {
-      exec { $exec_name_i:
-        command     => "kinit_wrapper ${command[$i]}",
-        unless      => "${command[$i]} --dry",
-        environment => $environment,
-        path        => ['/bin', '/usr/bin', '/sbin','/usr/sbin'],
-        timeout     => $timeout,
-        require     => [
-          File['kinit_wrapper'],
+      profile::freeipa::admin_exec { $exec_name_i:
+        command => $command[$i],
+        unless  => shellquote('/usr/local/bin/kinit_wrapper', '/bin/sh', '-c', "${command[$i]} --dry"),
+        timeout => $timeout,
+        require => [
           File['/sbin/ipa_create_user.py'],
         ],
-        notify      => Exec['sss_cache -E'],
+        notify  => Exec['sss_cache -E'],
       }
     }
 
@@ -158,10 +188,10 @@ define profile::users::ldap_user (
 
       if $count > 1 {
         $set_password_cmd = range(1, $count, $page_size).map |$i| {
-          "seq -f'${prefix}%0${length(String($count))}g' ${i} ${min($count, $i+$page_size)} | xargs -I '{}' ${ldad_passwd_cmd}"
+          "seq -f'${prefix}%0${length(String($count))}g' ${i} ${min($count, $i + $page_size - 1)} | xargs -I '{}' ${ldad_passwd_cmd}"
         }
         $check_password_cmd = range(1, $count, $page_size).map |$i| {
-          "echo ${passwd} | kinit $(seq -f'${prefix}%0${length(String($count))}g' ${i} ${min($count, $i+$page_size)} | shuf | head -n1) && kdestroy"
+          "echo ${passwd} | kinit $(seq -f'${prefix}%0${length(String($count))}g' ${i} ${min($count, $i + $page_size - 1)} | shuf | head -n1) && kdestroy"
         }
       } else {
         $set_password_cmd = [regsubst($ldad_passwd_cmd, '{}', $name)]
@@ -174,7 +204,7 @@ define profile::users::ldap_user (
           unless      => Sensitive($check_password_cmd[$i]),
           path        => ['/bin', '/usr/bin', '/sbin','/usr/sbin'],
           refreshonly => ! $manage_password,
-          subscribe   => Exec[$exec_name_i],
+          subscribe   => Profile::Freeipa::Admin_exec[$exec_name_i],
         }
       }
     }

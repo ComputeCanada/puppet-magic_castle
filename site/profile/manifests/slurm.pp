@@ -9,7 +9,7 @@
 class profile::slurm::base (
   String[1, 40] $cluster_name,
   String $auth_key,
-  Enum['25.05', '25.11', '26.05'] $slurm_version,
+  Enum['25.05', '25.11', '26.05', '26.11'] $slurm_version,
   Integer $os_reserved_memory,
   Integer $suspend_time = 3600,
   Integer $suspend_rate = 20,
@@ -62,25 +62,6 @@ class profile::slurm::base (
     seltype => 'usr_t',
   }
 
-  file { '/etc/slurm/cgroup.conf':
-    ensure  => 'file',
-    owner   => 'slurm',
-    group   => 'slurm',
-    content => epp('profile/slurm/cgroup.conf',
-      {
-        'slurm_version' => $slurm_version,
-      }
-    ),
-  }
-
-  file { '/etc/slurm/epilog':
-    ensure => 'file',
-    owner  => 'slurm',
-    group  => 'slurm',
-    source => 'puppet:///modules/profile/slurm/epilog',
-    mode   => '0755',
-  }
-
   $slurm_path = @(END)
     if ! [[ ":$PATH:" == *":/opt/software/slurm/bin:"* ]]; then
       export SLURM_HOME=/opt/software/slurm
@@ -96,7 +77,7 @@ class profile::slurm::base (
   }
 
   file { '/etc/slurm/slurm.key':
-    ensure  => 'present',
+    ensure  => 'file',
     owner   => 'slurm',
     group   => 'slurm',
     mode    => '0600',
@@ -503,6 +484,7 @@ class profile::slurm::node (
   Enum['running', 'stopped'] $ensure_slurmd = 'running',
   Boolean $enable_tmpfs_mounts = true,
   Array[String] $pam_access_groups = ['wheel'],
+  Hash[String, Variant[String, Numeric]] $cgroup_params = {},
 ) {
   contain profile::slurm::base
 
@@ -511,8 +493,52 @@ class profile::slurm::node (
     require => Package['slurm'],
   }
 
+  $slurm_version = lookup('profile::slurm::base::slurm_version')
+  file { '/etc/slurm/cgroup.conf':
+    ensure  => 'file',
+    owner   => 'slurm',
+    group   => 'slurm',
+    content => epp('profile/slurm/cgroup.conf',
+      {
+        'slurm_version' => $slurm_version,
+        'cgroup_params' => $cgroup_params,
+      }
+    ),
+  }
+
+  file { '/etc/slurm/prolog.d':
+    ensure => 'directory',
+    owner  => 'slurm',
+    group  => 'slurm',
+    mode   => '0755',
+  }
+
+  file { '/etc/slurm/epilog.d':
+    ensure => 'directory',
+    owner  => 'slurm',
+    group  => 'slurm',
+    mode   => '0755',
+  }
+
+  file { '/etc/slurm/prolog.d/00-noop.sh':
+    ensure  => 'file',
+    owner   => 'slurm',
+    group   => 'slurm',
+    mode    => '0755',
+    content => "#!/bin/sh\nexit 0",
+    require => File['/etc/slurm/prolog.d'],
+  }
+
+  file { '/etc/slurm/epilog.d/00-noop.sh':
+    ensure  => 'file',
+    owner   => 'slurm',
+    group   => 'slurm',
+    mode    => '0755',
+    content => "#!/bin/sh\nexit 0",
+    require => File['/etc/slurm/epilog.d'],
+  }
+
   if $enable_tmpfs_mounts {
-    $slurm_version = lookup('profile::slurm::base::slurm_version')
     $cc_tmpfs_mounts_url = "https://download.copr.fedorainfracloud.org/results/cmdntrf/spank-cc-tmpfs_mounts-${slurm_version}/"
 
     yumrepo { 'spank-cc-tmpfs_mounts-copr-repo':
@@ -532,6 +558,15 @@ class profile::slurm::node (
       ],
     }
     $plugstack = 'required /opt/software/slurm/lib64/slurm/cc-tmpfs_mounts.so bindself=/tmp bindself=/dev/shm target=/localscratch bind=/var/tmp/'
+
+    file { '/etc/slurm/epilog.d/50-clean-tmpfs.sh':
+      ensure  => 'file',
+      owner   => 'slurm',
+      group   => 'slurm',
+      source  => 'puppet:///modules/profile/slurm/epilog',
+      mode    => '0755',
+      require => File['/etc/slurm/epilog.d'],
+    }
   } else {
     $plugstack = ''
   }

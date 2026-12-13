@@ -3,6 +3,82 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [16.2.0] 2026-11-25
+
+### Added
+
+- Added support for Slurm 26.11 (PR #649)
+- Added options to configure the Globus collection default directory and storage gateway path restrictions (PR #639)
+- Added support for Globus endpoint subscriptions, high-assurance storage gateways with configurable authentication timeouts, and guest collections (PR #642)
+- Added `globus-teardown` to remove a Globus node and endpoint before destroying a cluster and disable the Puppet agent to prevent re-registration (PR #643)
+- Added documentation on identity reuse constraints and direct project group membership requirements, and moved configuration examples to `docs/config-examples.md` (PR #640)
+
+### Changed
+
+- Restarted Puppet Server after OpenJDK package updates (PR #638)
+- Fixed `mkproject` log replay to resume at the correct start index (PR #636)
+- Fixed `mkhome` and `mkproject` log replay timestamp matching and timezone offset handling, and waited for successful LDAP operations before provisioning (PR #640)
+- Replaced SSSD lookups with direct LDAP queries for account provisioning and `ipa_create_user` dry-run checks (PR #640)
+- Reconciled Slurm project associations against direct LDAP group membership; nested group membership is unsupported (PR #640)
+- Serialized project actions, coalesced membership updates, and improved retry, cache, filesystem error, and project deletion handling (PR #640)
+- Skipped non-POSIX users and users deleted before home provisioning, preserved skeleton symlinks, and limited home SELinux context restoration to skeleton paths (PR #640)
+- Moved `mkhome` and `mkproject` settings into `/etc/mkhome-project.conf` (PR #640)
+- Used `jupyterhub_node` from CVMFS, named the default kernel `Python bundle`, and loaded `jupyterlab-apps` by default for the Compute Canada software stack (PR #641)
+- Changed the default Globus collection browsing directory from `/home/$USER` to `/~/` and saved gateway and collection state files only after successful setup (PR #639)
+- Updated the Arbutus NVIDIA vGPU driver to 580.178.04 (PR #644)
+- Fixed NVIDIA vGPU installation ordering, skipped module loading during installation, and disabled DRM installation (PR #645)
+
+## [16.1.2] 2026-11-04
+
+### Changed
+
+- Avoided repeated `pvresize` calls for unchanged cloud volumes by requiring a size difference greater than 512 MiB (PR #632)
+- Preserved existing home directory files when copying the FreeIPA skeleton (PR #633)
+- Fixed project and membership cache matching to prevent partial matches and serialized `mkproject` cache updates and trimming (PR #635)
+
+## [16.1.1] 2026-10-22
+
+### Added
+
+- Added stopping and disabling dnf-automatic in prepare4image.sh (PR #631)
+
+## [16.1.0] 2026-10-21
+
+### Added
+
+- Added `profile::software_stack::version` to pick the software stack version with one hiera key: `2023` for `computecanada` and `2025.06` for `eessi` (PR #614)
+- Added support for CephFS mount options at the client and share levels and custom global and client configuration (PR #615, PR #622)
+- Added support for custom Slurm prolog and epilog scripts under `/etc/slurm/prolog.d` and `/etc/slurm/epilog.d` (PR #617)
+- Added an option to customize the Squid cache directory path (PR #619)
+- Added an option to replace the CVMFS alien cache repository configuration template (PR #620)
+- Added `profile::slurm::node::cgroup_params` to customize Slurm cgroup configuration (PR #621)
+- Added support for setting an external IdP user identifier when creating LDAP users (PR #625)
+- Added optional Globus identity mapping through FreeIPA with a dedicated service keytab and JSON schema validation (PR #626)
+- Added parameter to allow enabling CVMFS filebundle prefetching (PR #628)
+- Added ability for operator to define ldap users and group id (PR #629)
+
+### Changed
+
+- Bumped the default EESSI software stack version to 2025.06 (PR #614)
+- Replaced `profile::ceph::client::install::release` with `version`, accepting a version number or release name (PR #615)
+- Moved Ceph monitor configuration to the global section and refreshed CephFS mounts on configuration and keyring changes (PR #615)
+- Moved Slurm tmpfs cleanup to `epilog.d` on compute nodes with tmpfs mounts enabled (PR #617)
+- Allowed Juno CVMFS servers in the default Squid ACLs (PR #618)
+- Limited Slurm cgroup configuration to compute nodes (PR #621)
+- Consolidated FreeIPA service registration and keytab generation in `profile::freeipa::service_keytab` (PR #626)
+- Replaced FreeIPA administrator commands with `profile::freeipa::admin_exec` and improved Kerberos credential cache cleanup and authentication failure handling (PR #626)
+- Fixed an overlap in batch creation of LDAP user (PR #629)
+
+## [16.0.3] 2026-10-09
+
+### Changed
+
+- Disabled archive cleanup for account `skel_archives` (PR #612)
+- Fixed Ceph client keyring handling and allowed multiple mounts to use the same Ceph share (PR #607)
+- Renamed CephFS `share_name` to `access_to` and deprecated `share_name` (PR #607)
+- Ensured CephFS shares are mounted before starting account services (PR #607)
+- Fixed `ssh-keysign` permissions to allow reading the host private key on Enterprise Linux 9 (PR #613)
+
 ## [16.0.2] 2026-10-02
 
 ### Changed

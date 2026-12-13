@@ -315,6 +315,9 @@ This class installs the Ceph packages, and configure and mount CephFS shares.
 | :------------ | :---------------------------------------------------------- | -------------------- |
 | `mon_host`    | List of Ceph monitor hostnames                              | Array[String]        |
 | `shares`      | List of Ceph share structures                               | Hash[String, CephFS] |
+| `mount_options` | Optional list of additional mount options.                | Array[String]        |
+| `global_config` | Additional configuration entries for the `[global]` section of `/etc/ceph/ceph.conf`, written as `key = value`. Defaults to `{}`. | Hash[String, String] |
+| `client_config` | Additional configuration entries for the `[client]` section of `/etc/ceph/ceph.conf`, written as `key = value`. Defaults to `{}`. | Hash[String, String] |
 
 <details>
 <summary>example</summary>
@@ -334,13 +337,14 @@ profile::ceph::client::shares:
 
 #### Type `CephFS`
 
-Defines a CephFS share configuration used by `profile::ceph::client::shares`.
+Defines access to a CephFS share configuration used by `profile::ceph::client::shares`.
 
 | Field                         | Description                                                       | Type                         | Required |
 | :---------------------------- | :---------------------------------------------------------------- | :--------------------------- | :------- |
-| `share_name`                  | Ceph share name                                                   | String                       | Yes      |
-| `access_key`                  | Ceph key for the user                                             | String                       | Yes      |
+| `access_to`                   | Access rule's `access to` (name given to cephx access rule)       | String                       | Yes      |
+| `access_key`                  | Access rule's `access key` (secret key of cephx access rule)      | String                       | Yes      |
 | `export_path`                 | CephFS export path to mount                                       | Stdlib::Unixpath             | Yes      |
+| `mount_options`               | Optional list of additional mount options (override `profile::ceph::client::mount_options`)     | Array[String]                | No       |
 | `bind_mounts`                 | Optional list of bind mounts created from the mounted share       | Array[BindMount]             | No       |
 | `binds_fcontext_equivalence`  | Optional SELinux fcontext equivalence target for bind mounts      | Stdlib::Unixpath             | No       |
 | `mon_host`                    | Optional list of monitor hosts for this mount (override default)  | Array[String]                | No       |
@@ -348,7 +352,7 @@ Defines a CephFS share configuration used by `profile::ceph::client::shares`.
 ```yaml
 profile::ceph::client::shares:
   home:
-    share_name: "home"
+    access_to: "home-rw"
     access_key: "AQB...=="
     export_path: "/volumes/home"
     bind_mounts:
@@ -374,17 +378,15 @@ Ceph client packages.
 
 ### parameters
 
-| Variable      | Description                                                 | Type             |
-| :------------ | :---------------------------------------------------------- | :--------------- |
-| `release`     | Ceph release used to configure the upstream package repository when `version` is not set | String |
-| `version`     | Optional Ceph version used to configure the upstream package repository instead of `release` | Optional[String] |
+| Variable      | Description                                                                                       | Type                    |
+| :------------ | :------------------------------------------------------------------------------------------------ | :---------------------- |
+| `version`     | Ceph version used to configure the package repository (semantic version number or release name).  | Variant[SemVar, String] |
 
 <details>
 <summary>default values</summary>
 
 ```yaml
-profile::ceph::client::install::release: reef
-profile::ceph::client::install::version: ~
+profile::ceph::client::install::version: reef
 ```
 </details>
 
@@ -392,8 +394,7 @@ profile::ceph::client::install::version: ~
 <summary>example</summary>
 
 ```yaml
-profile::ceph::client::install::release: squid
-profile::ceph::client::install::version: ~
+profile::ceph::client::install::version: squid
 ```
 </details>
 
@@ -466,14 +467,16 @@ This class installs CVMFS client and configure repositories.
 
 ### parameters
 
-| Variable                  | Description                                    | Type        |
-| :------------------------ | :--------------------------------------------- | -------------- |
-| `quota_limit`             | Instance local cache directory soft quota (MB) | Integer |
-| `disable_autofs`          | If true, mount repositories directly instead of using autofs | Variant[Boolean, String] |
-| `strict_mount`            | If true, mount only repositories that are listed `repositories` | Boolean |
-| `repositories`            | Fully qualified repository names to include in use of utilities such as `cvmfs_config` | Array[String] |
-| `alien_cache_repositories`| List of repositories that require an alien cache | Array[String] |
-| `cvmfs_root`              | Mount root for CVMFS repositories | String |
+| Variable                    | Description                                    | Type        |
+| :-------------------------- | :--------------------------------------------- | -------------- |
+| `quota_limit`               | Instance local cache directory soft quota (MB) | Integer |
+| `disable_autofs`            | If true, mount repositories directly instead of using autofs | Variant[Boolean, String] |
+| `strict_mount`              | If true, mount only repositories that are listed `repositories` | Boolean |
+| `repositories`              | Fully qualified repository names to include in use of utilities such as `cvmfs_config` | Array[String] |
+| `alien_cache_repositories`  | List of repositories that require an alien cache | Array[String] |
+| `alien_cache_repo_template` | Module path to the cvmfs config template for alien cache repos | String |
+| `cvmfs_root`                | Mount root for CVMFS repositories | String |
+| `prefetch_filebundles`      | Whether CVMFS_PREFETCH_FILEBUNDLES is enabled | Boolean |
 
 <details>
 <summary>default values</summary>
@@ -487,7 +490,9 @@ profile::cvmfs::client::repositories:
   - cvmfs-config.computecanada.ca
   - soft.computecanada.ca
 profile::cvmfs::client::alien_cache_repositories: [ ]
+profile::cvmfs::client::alien_cache_repo_template: "profile/cvmfs/alien_cache.conf.epp"
 profile::cvmfs::client::cvmfs_root: "/cvmfs"
+profile::cvmfs::client::prefetch_filebundles: false
 ```
 </details>
 
@@ -750,6 +755,7 @@ This class configures files and services of a FreeIPA server.
 | Variable         | Description                                 | Type           |
 | :--------------  | :------------------------------------------ | :------------- |
 | `id_start`       | Starting user and group id number           | Integer        |
+| `id_max`         | Maximum user and group id number (inclusive) | Integer       |
 | `admin_password` | Password of the FreeIPA admin account       | String         |
 | `ds_password`    | Password of the directory server            | String         |
 | `hbac_services`  | Name of services to control with HBAC rules | Array[String]  |
@@ -760,6 +766,7 @@ This class configures files and services of a FreeIPA server.
 
 ```yaml
 profile::freeipa::server::id_start: 60001
+profile::freeipa::server::id_max: 260000
 profile::freeipa::server::admin_password: ENC[PKCS7,...]
 profile::freeipa::server::ds_password: ENC[PKCS7,...]
 profile::freeipa::server::hbac_services: ["sshd", "jupyterhub-login"]
@@ -767,6 +774,11 @@ profile::freeipa::server::enable_mokey: true
 ```
 
 </details>
+
+`id_start` and `id_max` must be positive integers no greater than 2147483647,
+with `id_max >= id_start`. These bounds configure the range at installation;
+changing them does not update an existing FreeIPA server's range. For an existing
+server, configure values matching its actual range.
 
 ## `profile::freeipa::mokey`
 
@@ -816,9 +828,11 @@ from the Globus Connect Server automated deployment documentation.
 
 Gateway, collection, and OIDC setup are one-time operations guarded by JSON
 state files in `/var/lib/globus-connect-server`. Changing parameters such as
-`domains`, `collection_path`, `enable_oidc`, or `identity_mapping` after setup
-requires removing the affected Globus service and its corresponding JSON state
-file before the next Puppet run.
+`domains`, `collection_path`, `enable_oidc`, or `identity_mapping`/`freeipa_mapping`
+after setup requires removing the affected Globus service and its corresponding JSON state
+file before the next Puppet run. Identity mapping changes can instead be applied
+to an existing gateway with `globus-connect-server storage-gateway update posix`,
+as shown below; Puppet does not update an existing gateway automatically.
 
 By default, this class creates a local OIDC server and uses it as the gateway
 authentication domain. If `enable_oidc` is set to `false`, at least one external
@@ -828,19 +842,33 @@ authentication domain must be listed in `domains`.
 
 | Variable           | Description                                                   | Type                  |
 | :----------------- | :------------------------------------------------------------ | :-------------------- |
+| `default_directory`| Default directory when browsing the collection                | String[1]             |
 | `collection_path`  | Local path exported by the Globus collection                  | String[1]             |
 | `domains`          | Authentication domains allowed for the POSIX storage gateway  | Array[String]         |
 | `enable_oidc`      | Enable local OpenID Connect authentication for cluster users   | Boolean               |
 | `identity_mapping` | Optional expression-based identity mappings for storage gateway accounts | Optional[Array[Hash]] |
+| `freeipa_mapping` | Enable external username mapping through the FreeIPA API using a dedicated gcsweb keytab; mutually exclusive with `identity_mapping` | Boolean |
+| `restrict_paths`   | Path restrictions for accessing data on collections created using this storage gateway | [GlobusPathRestrictions](https://docs.globus.org/globus-connect-server/v5/api/schemas/PathRestrictions_schema/) |
+| `subscription_id`  | Attache the Globus endpoint to a subscription ID. Required for `high_assurance` | Optional[String[1]] |
+| `high_assurance`   | Creates a Globus `high-assurance` storage gateway, requires a subscribed endpoint | Boolean |
+| `authentication_timeout_mins` | Minutes before users must re-authenticate to a `high-assurance` gateway | Integer[1] |
+| `allow_guest_collections` | Allow users to create guest collections on the mapped collection, requires a subscribed endpoint | Boolean |
 
 <details>
 <summary>default values</summary>
 
 ```yaml
+profile::globus::default_directory: '/~/'
 profile::globus::collection_path: /nfs
 profile::globus::domains: []
 profile::globus::enable_oidc: true
 profile::globus::identity_mapping: ~
+profile::globus::freeipa_mapping: false
+profile::globus::high_assurance: false
+profile::globus::authentication_timeout_mins: 60
+profile::globus::subscription_id: ~
+profile::globus::allow_guest_collections: false
+profile::globus::restrict_paths: {}
 ```
 </details>
 
@@ -863,6 +891,69 @@ profile::globus::identity_mapping:
     output: "{0}"
 ```
 </details>
+
+<details>
+<summary>example: map Globus identities through FreeIPA</summary>
+
+Configure a user's `idp_user_id` with their full Globus identity **username**,
+including its domain. The external program matches that username exactly against
+FreeIPA's `ipaidpsub` attribute and returns the FreeIPA `uid`. It does not use the
+identity's email address or perform a Globus Auth API lookup.
+
+```yaml
+profile::users::ldap::users:
+  felix:
+    idp_user_id: 'fafor10@computecanada.ca'
+
+profile::globus::enable_oidc: false
+profile::globus::domains:
+  - computecanada.ca
+profile::globus::freeipa_mapping: true
+```
+
+Leave `identity_mapping` unset when using this mode.
+
+The storage gateway's allowed-domain and user policies still apply. Username
+reassignment is accepted by this mapping policy: a new holder of the same Globus
+username receives the existing mapping. The FreeIPA attribute remains
+creation-only in Puppet, so adding or changing `idp_user_id` for an existing user
+has no effect.
+
+For an existing gateway, apply the generated mapping after Puppet has installed
+the files, using an authenticated Globus administrator session:
+
+```sh
+globus-connect-server storage-gateway update posix GATEWAY_UUID \
+  --identity-mapping file:/etc/globus/identity_mapping.json
+```
+
+This changes the gateway's mapping policy without recreating it. Ensure its
+allowed domains include the intended identity domain. See the
+[Globus identity mapping guide](https://docs.globus.org/globus-connect-server/v5/identity-mapping-guide/)
+for the external program protocol and `globus-idm-validator` usage.
+
+</details>
+
+### removing the endpoint before destroying a cluster
+
+Destroying the cluster does not remove the endpoint registered with Globus.
+Before running `terraform destroy`, run this command on each node that includes
+`profile::globus`:
+
+```sh
+sudo globus-teardown
+```
+
+The script asks for confirmation (skip it with `--yes`) and then does the following:
+1. disables the Puppet agent, so a later run does not register a new endpoint;
+2. runs `globus-connect-server node cleanup` to remove the node from the endpoint;
+3. runs `globus-connect-server endpoint cleanup` to delete the endpoint from Globus,
+   along with its storage gateways, collections and OIDC server;
+4. removes the local state files in `/var/lib/globus-connect-server`.
+
+If a step fails, the script keeps the state it still needs, so it can be re-run.
+After teardown, the Puppet agent stays disabled. Re-enabling it with
+`puppet agent --enable` would register a new endpoint.
 
 ### dependencies
 
@@ -1582,7 +1673,7 @@ to all Slurm's roles.
 | :---------------------- | :----------------------- | :------ |
 | `cluster_name`          | Name of the cluster      | String  |
 | `auth_key`             | Base64 encoded Slurm auth key | String  |
-| `slurm_version`         | Slurm version to install | Enum['25.05', '25.11', '26.05'] |
+| `slurm_version`         | Slurm version to install | Enum['25.05', '25.11', '26.05', '26.11'] |
 | `os_reserved_memory`    | Memory in MB reserved for the operating system on the compute nodes | Integer |
 | `suspend_time`          | Idle time (seconds) for nodes to becomes eligible for suspension. | Integer |
 | `suspend_rate`          | The rate (nodes per minute) at which nodes are placed into power save mode.| Integer |
@@ -1767,6 +1858,22 @@ This class installs and configure the Slurm node daemon - **slurmd**.
 | `ensure_slurmd`         | Desired state of the `slurmd` service (`running` or `stopped`)                               | Enum['running', 'stopped'] |
 | `enable_tmpfs_mounts`   | Enable [spank-cc-tmpfs_mounts](https://github.com/ComputeCanada/spank-cc-tmpfs_mounts) plugin | Boolean |
 | `pam_access_groups`     | Groups that can access the node regardless of Slurm jobs                                      | Array[String] |
+| `cgroup_params`         | Override parameters rendered in `/etc/slurm/cgroup.conf`                                      | Hash[String, Variant[String, Numeric]] |
+
+From [cgroup.conf](https://slurm.schedmd.com/cgroup.conf.html), `cgroup_params` supports:
+- `CgroupMountpoint`
+- `ConstrainCores`
+- `ConstrainRAMSpace`
+- `ConstrainSwapSpace`
+- `ConstrainDevices`
+- `AllowedRamSpace`
+- `AllowedSwapSpace`
+- `MaxRAMPercent`
+- `MaxSwapPercent`
+- `MinRAMSpace`
+- `CgroupJobIdPaths` (Slurm >= 26.05 and later)
+
+Unrecognized keys are ignored.
 
 <details>
 <summary>default values</summary>
@@ -1775,6 +1882,7 @@ This class installs and configure the Slurm node daemon - **slurmd**.
 profile::slurm::node::ensure_slurmd: 'running'
 profile::slurm::node::enable_tmpfs_mounts: true
 profile::slurm::node::pam_access_groups: ['wheel']
+profile::slurm::node::cgroup_params: {}
 ```
 </details>
 
@@ -1783,6 +1891,9 @@ profile::slurm::node::pam_access_groups: ['wheel']
 
 ```yaml
 profile::slurm::node::enable_tmpfs_mounts: false
+profile::slurm::node::cgroup_params:
+  AllowedRamSpace: 95
+  ConstrainSwapSpace: no
 ```
 </details>
 
@@ -1798,12 +1909,15 @@ the default set of Lmod modules that will be loaded. The software stack selected
 depends on the Puppet fact `software_stack` which is set by Magic Castle Terraform
 variable [`software_stack`](https://github.com/ComputeCanada/magic_castle/tree/main/docs#416-software_stack-optional).
 
+### parameters
+
 | Variable                  | Description                                    | Type        |
 | :------------------------ | :--------------------------------------------- | -------------- |
 | `min_uid`                 | Mininum UID value required to load the software environment init script on login | Integer |
 | `initial_profile`         | Path to shell script initializing software environment variables | String |
 | `extra_site_env_vars`     | Map of environment variables that will be exported before sourcing profile shell scripts. | Hash[String, String] |
 | `lmod_default_modules`    | List of lmod default modules |Array[String] |
+| `version`                 | Software stack version: `YYYY` for `computecanada`, `YYYY.MM` for `eessi`. The stack's data file builds `initial_profile`, the default modules and the JupyterHub kernel path from it. | String |
 | `eessi_host_injections`   | Path used for `EESSI_HOST_INJECTIONS`. When using EESSI with GPUs, this should point to shared storage (e.g. `/project/eessi`). Defaults to `/opt/eessi`. | String |
 | `eessi_nvidia_override_default` | Path used for `EESSI_NVIDIA_OVERRIDE_DEFAULT`. For GPU nodes this should point to a node-local directory where NVIDIA driver libraries are symlinked (e.g. `/opt/eessi/nvidia`). Defaults to `/opt/eessi/nvidia`. | String |
 
@@ -1829,7 +1943,8 @@ profile::software_stack::lmod_default_modules:
 ### `eessi` software stack
 
 ```yaml
-profile::software_stack::initial_profile: "/cvmfs/software.eessi.io/versions/2023.06/init/Magic_Castle/bash"
+profile::software_stack::version: "2025.06"
+profile::software_stack::initial_profile: "/cvmfs/software.eessi.io/versions/%{lookup('profile::software_stack::version')}/init/Magic_Castle/bash"
 profile::software_stack::extra_site_env_vars: {}
 profile::software_stack::lmod_default_modules:
   - GCC
@@ -1887,12 +2002,12 @@ act as an HTTP cache for CVMFS clients in the cluster.
 
 ### parameters
 
-| Variable          | Description                               | Type          |
-| :---------------- | :---------------------------------------- | :------------ |
-| `port`            | Squid service listening port              | Integer       |
-| `cache_size`      | Amount of disk space (MB)                 | Integer       |
-| `cvmfs_acl_regex` | List of allowed CVMFS stratums as regexes | Array[String] |
-
+| Variable          | Description                               | Type             |
+| :---------------- | :---------------------------------------- | :--------------- |
+| `port`            | Squid service listening port              | Integer          |
+| `cache_size`      | Amount of disk space (MB)                 | Integer          |
+| `cache_dir`       | Path to squid cache directory             | Stdlib::Unixpath |
+| `cvmfs_acl_regex` | List of allowed CVMFS stratums as regexes | Array[String]    |
 
 <details>
 <summary>default values</summary>
@@ -1900,6 +2015,7 @@ act as an HTTP cache for CVMFS clients in the cluster.
 ```yaml
 profile::squid::server::port: 3128
 profile::squid::server::cache_size: 4096
+profile::squid::server::cache_dir: /var/spool/squid
 profile::squid::server::cvmfs_acl_regex:
   - '^(cvmfs-.*\.computecanada\.ca)$'
   - '^(cvmfs-.*\.computecanada\.net)$'
@@ -2081,11 +2197,16 @@ A `profile::users::ldap_user` is defined as a dictionary with the following keys
 | `public_keys`     | List of ssh authorized keys for the user                  | Array[String]                   | Yes        |
 | `passwd`          | User's password                                           | String                          | Yes        |
 | `manage_password` | If enable, agents verify the password hashes match        | Boolean                         | Yes        |
+| `idp_user_id`     | External IdP user identifier                              | String (non-empty)              | Yes        |
+| `count`          | Number of users; values greater than 1 generate numbered usernames | Integer (non-negative) | Yes (1) |
+| `uid`            | Numeric user ID, or starting UID for numbered users        | Integer (positive)              | Yes        |
+| `gid`            | Numeric primary group ID, or starting GID for numbered users | Integer (positive)            | Yes        |
 
 A `profile::users::ldap_group` is defined as a dictionary with the following keys:
 | Variable          | Description                                                        | Type                            | Optional ? |
 | ----------------- | :----------------------------------------------------------------- | :------------------------------ | ---------  |
 | `posix`           | Whether this is a posix group or not                               | Boolean                         | Yes        |
+| `gid`             | Numeric group ID (requires `posix: true`)                         | Integer (positive)              | Yes        |
 | `automember`      | Whether users are automatically member of that group               | Boolean                         | Yes        |
 | `hbac_rules`      | List of HBAC rule names (`"tag:service"`) that apply to this group | Array[String]                   | Yes        |
 
@@ -2093,6 +2214,14 @@ A `profile::users::ldap_group` is defined as a dictionary with the following key
 By default, Puppet will manage the LDAP user(s) password and change it in LDAP if its hash no
 longer match to what is prescribed in YAML. To disable this feature, add
 `manage_password: false` to the user(s) definition.
+
+Numeric IDs are set only when creating users and groups; existing accounts are
+not renumbered. Omitted IDs are allocated by FreeIPA.
+For numbered users, each supplied `uid` and `gid` increases by one per user,
+including across batches.
+Puppet rejects explicit IDs outside `profile::freeipa::server::id_start` through
+`profile::freeipa::server::id_max` at compilation, checking the entire numbered
+user range. Definitions with `count: 0` create no users and skip this range check.
 
 <details>
 <summary>default values</summary>
@@ -2133,6 +2262,30 @@ profile::users::ldap::users:
   alice:
     groups: ['def-sponsor00']
     public_keys: ['ssh-rsa ... user@local', 'ssh-ed25519 ...']
+```
+
+To reuse numeric IDs across clusters sharing storage, assign IDs explicitly.
+This creates `user01` through `user10` with UIDs 200000–200009 and primary
+GIDs 210000–210009, and a supplementary group with GID 220000:
+
+```yaml
+profile::users::ldap::users:
+  user:
+    count: 10
+    uid: 200000
+    gid: 210000
+    groups: ['research']
+
+profile::users::ldap::groups:
+  research:
+    gid: 220000
+```
+
+A user with an external IdP identity set at creation:
+```yaml
+profile::users::ldap::users:
+  alice:
+    idp_user_id: 'alice@example.org'
 ```
 
 Allowing LDAP users to connect to the cluster only via JupyterHub:
