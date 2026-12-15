@@ -130,6 +130,7 @@ class profile::cvmfs::client (
         options => 'ro,_netdev',
         require => [
           File_line['cvmfs_default'],
+          Service['consul-template'],
         ],
       }
     }
