@@ -77,6 +77,7 @@ class profile::reverse_proxy (
       metrics {
         per_host
       }
+      key_type p384
     }
     (tls) {
       ${tls_string}
