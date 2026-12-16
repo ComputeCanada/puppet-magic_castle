@@ -12,7 +12,7 @@ to your `Puppetfile`.
 You need to add the `duo_unix` module to your instances using Magic Castle [tags](https://github.com/ComputeCanada/puppet-magic_castle/tree/main?tab=readme-ov-file#magic_castlesite). 
 To do so,  define a new tag, and apply it to your instances through the `main.tf`: 
 ```
-magic_castle::site::tags:
+magic_castle::site::tags::include:
   worldssh:
     - duo_unix
 ```
@@ -49,7 +49,7 @@ to your `Puppetfile`.
 You need to add the `sudo` module to your instances using Magic Castle [tags](https://github.com/ComputeCanada/puppet-magic_castle/tree/main?tab=readme-ov-file#magic_castlesite). 
 To do so, define a new tag and apply it to your instances through the `main.tf`: 
 ```
-magic_castle::site::tags:
+magic_castle::site::tags::include:
   sudo:
     - sudo
 ```
@@ -85,7 +85,7 @@ to your `Puppetfile`.
 You need to add the `cron` module to your instances using Magic Castle [tags](https://github.com/ComputeCanada/puppet-magic_castle/tree/main?tab=readme-ov-file#magic_castlesite). 
 Define a new tag, and apply it to your instances through the `main.tf`: 
 ```
-magic_castle::site::tags:
+magic_castle::site::tags::include:
   cron:
     - cron
 ```
@@ -125,7 +125,7 @@ to your `Puppetfile`.
 ## Adding a HAProxy instance
 You need to add an instance with the `haproxy` module. Create a new tag, and apply it to your instances through the `main.tf`: 
 ```
-magic_castle::site::tags:
+magic_castle::site::tags::include:
   haproxy:
     - haproxy
 ```

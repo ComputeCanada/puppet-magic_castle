@@ -1,21 +1,15 @@
 node default {
   $instance_tags = lookup('terraform.self.tags')
 
-  $include_all = lookup('magic_castle::site::all', undef, undef, [])
-
-  $include_tags = flatten(
-    $instance_tags.map | $tag | {
-      lookup("magic_castle::site::tags.${tag}", undef, undef, [])
-    }
-  )
+  $effective_classes = profile::site_classes($instance_tags)
 
   if lookup('magic_castle::site::enable_chaos', undef, undef, false) {
-    $classes = shuffle($include_all + $include_tags)
+    $classes = shuffle($effective_classes)
     notify { 'Chaos order':
       message => String($classes),
     }
   } else {
-    $classes = $include_all + $include_tags
+    $classes = $effective_classes
   }
   include($classes)
 }

@@ -3,6 +3,11 @@ require 'puppetlabs_spec_helper/rake_tasks'
 require 'puppet-lint/tasks/puppet-lint'
 require 'puppet-lint-param-docs/tasks'
 require 'puppet-syntax/tasks/puppet-syntax'
+require 'rspec/core/rake_task'
+
+RSpec::Core::RakeTask.new('spec:class_selection') do |task|
+  task.pattern = 'spec/class_selection_spec.rb'
+end
 
 PuppetLint.configuration.send("disable_140chars")
 PuppetLint.configuration.log_format = "::%{kind} file=%{path},line=%{line},col=%{column},title=%{check}::%{message}"
@@ -22,4 +27,5 @@ desc "Run syntax, lint, and spec tests."
 task :test => [
   :syntax,
   :lint,
+  'spec:class_selection',
 ]
