@@ -1,5 +1,11 @@
 class profile::ssh::base (
   Boolean $disable_passwd_auth = false,
+  Array[String] $pubkeyacceptedkeytypes = [
+    'ssh-ed25519',
+    'ssh-ed25519-cert-v01@openssh.com',
+    'rsa-sha2-256',
+    'rsa-sha2-512',
+  ],
 ) {
   $password_auth = $disable_passwd_auth ? { true => 'no', false => 'yes' }
   $ciphers = [
@@ -38,12 +44,8 @@ class profile::ssh::base (
     'rsa-sha2-256',
     'rsa-sha2-512',
   ]
-  $pubkeyacceptedkeytypes = [
-    'ssh-ed25519',
-    'ssh-ed25519-cert-v01@openssh.com',
-    'rsa-sha2-256',
-    'rsa-sha2-512',
-  ]
+  # Ensure ssh-ed25519 is always allowed as it is used by the tf user.
+  $effective_pubkeyacceptedkeytypes = unique($pubkeyacceptedkeytypes + ['ssh-ed25519'])
 
   service { 'sshd':
     ensure => running,
@@ -67,7 +69,7 @@ class profile::ssh::base (
         'gssapikexalgorithms'    => $gssapikexalgorithms,
         'kexalgorithms'          => $kexalgorithms,
         'hostkeyalgorithms'      => $hostkeyalgorithms,
-        'pubkeyacceptedkeytypes' => $pubkeyacceptedkeytypes,
+        'pubkeyacceptedkeytypes' => $effective_pubkeyacceptedkeytypes,
       },
     ),
     owner   => 'root',

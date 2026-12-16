@@ -2093,15 +2093,21 @@ This class optimizer ssh server daemon (sshd) configuration to achieve an A+ aud
 
 ### parameters
 
-| Variable               | Description                                      | Type    |
-| :--------------------- | :----------------------------------------------- | :------ |
-| `disable_passwd_auth`  | If true, disable password authentication         | Boolean |
+| Variable                 | Description                                                                                                                                              | Type          |
+| :----------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------ |
+| `disable_passwd_auth`    | If true, disable password authentication                                                                                                                 | Boolean       |
+| `pubkeyacceptedkeytypes` | List of public key types accepted by sshd (`PubkeyAcceptedKeyTypes`). `ssh-ed25519` is always included automatically as it is required by the `tf` user. | Array[String] |
 
 <details>
 <summary>default values</summary>
 
 ```yaml
 profile::ssh::base::disable_passwd_auth: false
+profile::ssh::base::pubkeyacceptedkeytypes:
+  - ssh-ed25519
+  - ssh-ed25519-cert-v01@openssh.com
+  - rsa-sha2-256
+  - rsa-sha2-512
 ```
 </details>
 
