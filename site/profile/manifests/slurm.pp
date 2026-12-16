@@ -14,7 +14,7 @@ class profile::slurm::base (
   Integer $suspend_time = 3600,
   Integer $suspend_rate = 20,
   Integer $resume_timeout = 3600,
-  Integer $resume_rate = 20,
+  Integer $resume_rate = 30,
   Boolean $enable_x11_forwarding = true,
   Boolean $enable_scrontab = false,
   String  $config_addendum = '',
