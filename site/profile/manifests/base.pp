@@ -2,6 +2,7 @@ class profile::base (
   String $version,
   Array[String] $packages,
   Optional[String] $admin_email = undef,
+  Array[String] $blacklisted_kernel_modules = [],
 ) {
   include stdlib
   include epel
@@ -119,6 +120,12 @@ class profile::base (
     sysctl { 'kernel.dmesg_restrict':
       ensure => 'present',
       value  => 1,
+    }
+
+    if ! $blacklisted_kernel_modules.empty {
+      $unique_blacklisted_modules = $blacklisted_kernel_modules.unique
+      ensure_resource('kmod::blacklist', $unique_blacklisted_modules)
+      ensure_resource('kmod::install', $unique_blacklisted_modules, { 'command' => '/bin/false' })
     }
   }
 }
