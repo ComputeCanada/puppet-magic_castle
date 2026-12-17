@@ -38,12 +38,18 @@ class profile::ssh::base (
     'rsa-sha2-256',
     'rsa-sha2-512',
   ]
-  $pubkeyacceptedkeytypes = [
+  $pubkeyacceptedalgorithms = [
+    'sk-ssh-ed25519@openssh.com',
+    'sk-ssh-ed25519-cert-v01@openssh.com',
     'ssh-ed25519',
     'ssh-ed25519-cert-v01@openssh.com',
-    'rsa-sha2-256',
+    'sk-ecdsa-sha2-nistp256@openssh.com',
+    'ecdsa-sha2-nistp384',
+    'ecdsa-sha2-nistp521',
     'rsa-sha2-512',
+    'rsa-sha2-256',
   ]
+  $required_rsa_size = versioncmp(pick($facts['openssh_server_version'], '8.7'), '9.1') >= 0 ? { true => 3072, false => undef }
 
   service { 'sshd':
     ensure => running,
@@ -61,13 +67,14 @@ class profile::ssh::base (
     ensure  => file,
     content => epp('profile/ssh/01-puppet.conf',
       {
-        'password_auth'          => $password_auth,
-        'ciphers'                => $ciphers,
-        'macs'                   => $macs,
-        'gssapikexalgorithms'    => $gssapikexalgorithms,
-        'kexalgorithms'          => $kexalgorithms,
-        'hostkeyalgorithms'      => $hostkeyalgorithms,
-        'pubkeyacceptedkeytypes' => $pubkeyacceptedkeytypes,
+        'password_auth'            => $password_auth,
+        'ciphers'                  => $ciphers,
+        'macs'                     => $macs,
+        'gssapikexalgorithms'      => $gssapikexalgorithms,
+        'kexalgorithms'            => $kexalgorithms,
+        'hostkeyalgorithms'        => $hostkeyalgorithms,
+        'pubkeyacceptedalgorithms' => $pubkeyacceptedalgorithms,
+        'required_rsa_size'        => $required_rsa_size,
       },
     ),
     owner   => 'root',
@@ -75,6 +82,28 @@ class profile::ssh::base (
     mode    => '0600',
     require => File['/etc/ssh/sshd_config.d'],
     notify  => Service['sshd'],
+  }
+
+  # RequiredRSASize was introduced in OpenSSH 9.1. On RHEL 9 systems running an
+  # older OpenSSH version, enforce a 3072-bit RSA floor for OpenSSH via a scoped
+  # crypto-policies subpolicy instead of switching the whole system to FUTURE
+  # (which would break services using 2048-bit RSA certificates such as FreeIPA).
+  if $required_rsa_size == undef and versioncmp($facts['os']['release']['major'], '9') == 0 {
+    file { '/etc/crypto-policies/policies/modules/SSH-RSA3072.pmod':
+      ensure  => file,
+      content => "min_rsa_size@openssh = 3072\n",
+      owner   => 'root',
+      group   => 'root',
+      mode    => '0644',
+    }
+
+    exec { 'update-crypto-policies-ssh-rsa3072':
+      command => 'update-crypto-policies --set DEFAULT:SSH-RSA3072',
+      unless  => 'update-crypto-policies --show | grep -qx "DEFAULT:SSH-RSA3072" && update-crypto-policies --check',
+      path    => ['/usr/bin', '/bin'],
+      require => File['/etc/crypto-policies/policies/modules/SSH-RSA3072.pmod'],
+      notify  => Service['sshd'],
+    }
   }
 
   file { '/etc/ssh/sshd_config.d/50-authenticationmethods.conf':
