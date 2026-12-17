@@ -48,7 +48,7 @@ SuspendExcNodes=<%= $suspend_exc_nodes %>
 <% } -%>
 
 SchedulerParameters=salloc_wait_nodes
-SlurmctldParameters=idle_on_node_suspend,power_save_interval=30
+SlurmctldParameters=idle_on_node_suspend,power_save_interval=30,power_save_min_interval=5
 DebugFlags=Power
 
 # PARTITION CONFIGURATIONS
