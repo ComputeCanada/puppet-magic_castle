@@ -16,22 +16,15 @@ class profile::ssh::base (
     'umac-128-etm@openssh.com',
   ]
   $gssapikexalgorithms = ['gss-curve25519-sha256-']
-  $kexalgorithms_prequantum = [
+  $kexalgorithms = [
     'curve25519-sha256',
     'curve25519-sha256@libssh.org',
     'diffie-hellman-group16-sha512',
     'diffie-hellman-group18-sha512',
     'diffie-hellman-group-exchange-sha256',
-  ]
-  $kexlagorithms_postquantum = [
     'mlkem768x25519-sha256',
     'sntrup761x25519-sha512',
   ]
-  $kexalgorithms = (
-    $kexalgorithms_prequantum + (
-      versioncmp(pick($facts['openssh_server_version'], '8.7'), '9.9') >= 0 ? { true => $kexlagorithms_postquantum, false => [] }
-    )
-  )
   $hostkeyalgorithms = [
     'ssh-ed25519',
     'ssh-ed25519-cert-v01@openssh.com',
@@ -49,7 +42,6 @@ class profile::ssh::base (
     'rsa-sha2-512',
     'rsa-sha2-256',
   ]
-  $required_rsa_size = versioncmp(pick($facts['openssh_server_version'], '8.7'), '9.1') >= 0 ? { true => 3072, false => undef }
 
   service { 'sshd':
     ensure => running,
@@ -74,7 +66,6 @@ class profile::ssh::base (
         'kexalgorithms'            => $kexalgorithms,
         'hostkeyalgorithms'        => $hostkeyalgorithms,
         'pubkeyacceptedalgorithms' => $pubkeyacceptedalgorithms,
-        'required_rsa_size'        => $required_rsa_size,
       },
     ),
     owner   => 'root',
@@ -82,28 +73,6 @@ class profile::ssh::base (
     mode    => '0600',
     require => File['/etc/ssh/sshd_config.d'],
     notify  => Service['sshd'],
-  }
-
-  # RequiredRSASize was introduced in OpenSSH 9.1. On RHEL 9 systems running an
-  # older OpenSSH version, enforce a 3072-bit RSA floor for OpenSSH via a scoped
-  # crypto-policies subpolicy instead of switching the whole system to FUTURE
-  # (which would break services using 2048-bit RSA certificates such as FreeIPA).
-  if $required_rsa_size == undef and versioncmp($facts['os']['release']['major'], '9') == 0 {
-    file { '/etc/crypto-policies/policies/modules/SSH-RSA3072.pmod':
-      ensure  => file,
-      content => "min_rsa_size@openssh = 3072\n",
-      owner   => 'root',
-      group   => 'root',
-      mode    => '0644',
-    }
-
-    exec { 'update-crypto-policies-ssh-rsa3072':
-      command => 'update-crypto-policies --set DEFAULT:SSH-RSA3072',
-      unless  => 'update-crypto-policies --show | grep -qx "DEFAULT:SSH-RSA3072" && update-crypto-policies --check',
-      path    => ['/usr/bin', '/bin'],
-      require => File['/etc/crypto-policies/policies/modules/SSH-RSA3072.pmod'],
-      notify  => Service['sshd'],
-    }
   }
 
   file { '/etc/ssh/sshd_config.d/50-authenticationmethods.conf':

@@ -7,6 +7,4 @@ GSSAPIKexAlgorithms <%= $gssapikexalgorithms.join(',') %>
 KexAlgorithms <%= $kexalgorithms.join(',') %>
 HostKeyAlgorithms <%= $hostkeyalgorithms.join(',') %>
 PubkeyAcceptedAlgorithms <%= $pubkeyacceptedalgorithms.join(',') %>
-<% if $required_rsa_size != undef { -%>
-RequiredRSASize <%= $required_rsa_size %>
-<% } -%>
+RequiredRSASize 3072
