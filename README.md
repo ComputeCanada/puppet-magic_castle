@@ -2173,8 +2173,12 @@ profile::swap::swappiness: 20
 
 ## `profile::ssh::base`
 
-This class optimizer ssh server daemon (sshd) configuration to achieve an A+ audit score on
-[https://www.sshaudit.com/](https://www.sshaudit.com/).
+This class configures the SSH server (sshd).
+
+AlmaLinux and Rocky Linux 9 systems must run 9.8 or later. Upgrade the
+`openssh-server` package to 9.9 or later before applying this profile.
+The server offers hybrid post-quantum key exchange and requires RSA keys
+of at least 3072 bits.
 
 ### parameters
 

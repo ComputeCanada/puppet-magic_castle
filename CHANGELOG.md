@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- Dropped support for AlmaLinux and Rocky Linux releases before 9.8. Upgrade OpenSSH Server to 9.9 or later before applying the SSH profile. It now enables hybrid post-quantum key exchange and requires RSA keys of at least 3072 bits without changing the system-wide crypto policy.
 - Added `magic_castle::site::include` and `magic_castle::site::tags::include`, retaining `all` and `tags` as deprecated aliases.
 
 ## [16.2.0] 2026-11-25
