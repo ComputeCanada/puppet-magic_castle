@@ -324,11 +324,12 @@ cluster operations.
 
 ### parameters
 
-| Variable       | Description                                                                            | Type   |
-| :------------- | :------------------------------------------------------------------------------------- | :----- |
-| `version`      | Current version number of Magic Castle                                                 | String |
-| `admin_email`  | Email of the cluster administrator, use to send log and report cluster related issues  | String |
-| `packages`     | List of additional OS packages that should be installed                                | Array[String] |
+| Variable                     | Description                                                                                                                | Type          |
+| :--------------------------- | :------------------------------------------------------------------------------------------------------------------------- | :------------ |
+| `version`                    | Current version number of Magic Castle                                                                                     | String        |
+| `admin_email`                | Email of the cluster administrator, use to send log and report cluster related issues                                      | String        |
+| `packages`                   | List of additional OS packages that should be installed                                                                    | Array[String] |
+| `blacklisted_kernel_modules` | List of kernel modules to prevent from loading via `puppet-kmod` (`kmod::blacklist` and `kmod::install` with `/bin/false`) | Array[String] |
 
 <details>
 <summary>default values</summary>
@@ -337,6 +338,7 @@ cluster operations.
 profile::base::version: '13.0.0'
 profile::base::admin_emain: ~ #undef
 profile::base::packages: []
+profile::base::blacklisted_kernel_modules: []
 ```
 </details>
 
@@ -349,6 +351,8 @@ profile::base::admin_emain: "you@email.com"
 profile::base::packages:
   - gcc-c++
   - make
+profile::base::blacklisted_kernel_modules:
+  - tls
 ```
 </details>
 
@@ -356,6 +360,7 @@ profile::base::packages:
 
 When `profile::base` is included, these classes are included too:
 - [`epel`](https://forge.puppet.com/modules/puppet/epel/readme)
+- [`kmod`](https://forge.puppet.com/modules/puppet/kmod/readme) (when `blacklisted_kernel_modules` is non-empty)
 - [`selinux`](https://forge.puppet.com/modules/puppet/selinux/readme)
 - [`stdlib`](https://forge.puppet.com/modules/puppetlabs/stdlib/readme)
 - [`profile::base::azure`](#profilebaseazure) (only when running in Microsoft Azure Cloud)
