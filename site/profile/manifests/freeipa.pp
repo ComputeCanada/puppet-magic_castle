@@ -124,6 +124,12 @@ class profile::freeipa::client::install {
 
   package { 'krb5-pkinit': ensure => installed }
 
+  # Finish independent work before waiting for the IPA server.
+  yield_once { 'ipa enrollment':
+    require => Package['krb5-pkinit'],
+    before  => Exec['ipa_pkinit'],
+  }
+
   # Wait for the signed IPA CA published after host provisioning.
   exec { 'ipa_pkinit':
     command   => shellquote('/sbin/mc-ipa-client-install', '--prepare', $server, $ipa_domain),
@@ -137,14 +143,6 @@ class profile::freeipa::client::install {
       Exec['ipa-client-uninstall_bad-server'],
     ],
   }
-
-  # Make sure heavy lifting operations are done before waiting on mgmt1
-  Archive <| |> -> Exec['ipa_pkinit']
-  Package <| |> -> Exec['ipa_pkinit']
-  Selinux::Module <| |> -> Exec['ipa_pkinit']
-  Selinux::Boolean <| |> -> Exec['ipa_pkinit']
-  Selinux::Exec_restorecon <| |> -> Exec['ipa_pkinit']
-  Uv::Venv <| |> -> Exec['ipa_pkinit']
 
   $ipa_client_install_cmd = @("IPACLIENTINSTALL"/L)
     /sbin/mc-ipa-client-install ${trusted['certname']} \
