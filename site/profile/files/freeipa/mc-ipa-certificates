@@ -60,14 +60,6 @@ def certificate(cn, key, issuer, signing_key, now, expires, ca=False):
                            critical=False))
 
 
-def installed_authorities():
-    # FreeIPA can change PEM line endings. Parse each certificate separately
-    # for EL versions whose cryptography lacks load_pem_x509_certificates.
-    end = b'-----END CERTIFICATE-----'
-    for block in IPA_CA.read_bytes().split(end)[:-1]:
-        yield x509.load_pem_x509_certificate(block + end + b'\n')
-
-
 def authority(domain, now, install):
     key_file = STATE / 'ca.key'
     cert_file = STATE / 'ca.crt'
@@ -87,8 +79,11 @@ def authority(domain, now, install):
         ca = x509.load_pem_x509_certificate(cert_file.read_bytes())
         if key.public_key().public_numbers() != ca.public_key().public_numbers():
             raise RuntimeError('IPA CA key and certificate do not match')
-        if not install and ca not in installed_authorities():
-            raise RuntimeError('Local signing CA is missing from the installed IPA trust bundle')
+        if not install:
+            from ipalib.x509 import load_certificate_list_from_file
+
+            if ca not in load_certificate_list_from_file(IPA_CA):
+                raise RuntimeError('Local signing CA is missing from the installed IPA trust bundle')
     return key, ca
 
 
