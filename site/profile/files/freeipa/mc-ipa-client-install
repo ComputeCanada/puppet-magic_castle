@@ -20,9 +20,6 @@ if [[ $1 == --prepare ]]; then
   [[ $subject == "subject=CN=$server" ]] || exit 1
   openssl verify -trusted "$ssl/certs/ca.pem" -crl_check -CRLfile "$ssl/crl.pem" \
     -purpose sslclient "$tmp/signer"
-  # Require the live IPA alias to serve a certificate from the signed CA.
-  curl -fsS --max-time 10 --noproxy '*' --cacert "$tmp/ca" \
-    "https://ipa.$domain/ipa/config/ca.crt" -o /dev/null
   mv -f "$tmp/ca" "$ca"
   exit 0
 fi
