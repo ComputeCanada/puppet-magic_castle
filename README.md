@@ -2229,8 +2229,22 @@ profile::swap::swappiness: 20
 
 ## `profile::ssh::base`
 
-This class optimizer ssh server daemon (sshd) configuration to achieve an A+ audit score on
-[https://www.sshaudit.com/](https://www.sshaudit.com/).
+This class configures the SSH daemon and installs an OpenSSH host certificate.
+Cloud-init must provision the Ed25519 host key before the first Puppet run.
+During catalog compilation, Puppet Server signs the public key in
+`ssh.ed25519.key` for the authenticated Puppet certname, its internal FQDN
+and its inventory IP address when available. The SSH private key stays on the host
+during signing. Local bootstrap and image builds skip certificate issuance.
+
+`bootstrap.sh` creates a dedicated SSH CA in `/etc/puppetlabs/puppet/ssh-ca`
+on the compiler. Keep the CA key pair across deployments. If multiple compilers
+serve the same cluster, provision the same SSH CA on each before use.
+Puppet reuses each 30-day certificate for 23 days, then renews it on the next
+catalog request. A change to the host key, principals or CA triggers immediate
+reissuance. Puppet refreshes `sshd` when it replaces the certificate.
+
+Use unique SSH host keys for per-instance isolation. Hosts sharing a private key
+can also use each other's public certificates.
 
 ### parameters
 
@@ -2248,8 +2262,10 @@ profile::ssh::base::disable_passwd_auth: false
 
 ## `profile::ssh::known_hosts`
 
-This class populates the file `/etc/ssh/ssh_known_hosts` with the cluster's instance ed25519
-hostkeys using data provided by Terraform.
+This class manages the entire `/etc/ssh/ssh_known_hosts` file. It trusts the
+SSH host CA for the internal domain, inventory short names and internal IPs.
+Terraform no longer needs to publish SSH host keys to Puppet. The separate
+`puppet_public_key` inventory entries are still required for Puppet autosigning.
 
 ## `profile::ssh::hostbased_auth::client`
 
@@ -2260,7 +2276,8 @@ using [SSH hostbased authentication](https://en.wikibooks.org/wiki/OpenSSH/Cookb
 ## `profile::ssh::hostbased_auth::server`
 
 This class enables [SSH hostbased authentication](https://en.wikibooks.org/wiki/OpenSSH/Cookbook/Host-based_Authentication)
-on the instance including it.
+on the instance including it. The server accepts Ed25519 host certificates
+and uses `/etc/ssh/shosts.equiv` to restrict source hosts by tag.
 
 ### parameter
 

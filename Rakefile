@@ -13,6 +13,10 @@ RSpec::Core::RakeTask.new('spec:ipa_signing_key') do |task|
   task.pattern = 'spec/ipa_signing_key_spec.rb'
 end
 
+RSpec::Core::RakeTask.new('spec:ssh_host_ca') do |task|
+  task.pattern = 'spec/ssh_host_ca_spec.rb'
+end
+
 RSpec::Core::RakeTask.new('spec:jws_signed_file') do |task|
   task.pattern = 'spec/jws_signed_file_spec.rb'
 end
@@ -41,6 +45,7 @@ task :test => [
   :lint,
   'spec:class_selection',
   'spec:ipa_signing_key',
+  'spec:ssh_host_ca',
   'spec:jws_signed_file',
   'spec:jws_verified_file',
 ]

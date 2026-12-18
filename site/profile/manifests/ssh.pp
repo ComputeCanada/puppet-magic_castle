@@ -58,9 +58,8 @@ class profile::ssh::base (
 
   # Local bootstrap has no authenticated agent. Images receive their own
   # host identity after cloud-init provisions the final instance's keys.
-  $host_certificate = '/etc/ssh/ssh_host_ed25519_key-cert.pub'
-  $sign_host = $trusted['authenticated'] == 'remote' and !('image' in lookup('terraform.self.tags'))
-  if $sign_host {
+  if $trusted['authenticated'] == 'remote' and !('image' in lookup('terraform.self.tags')) {
+    $host_certificate = '/etc/ssh/ssh_host_ed25519_key-cert.pub'
     $host_key = $facts.dig('ssh', 'ed25519', 'key')
     if !$host_key {
       fail('Missing ssh.ed25519.key fact. Provision the SSH host key before starting Puppet.')
@@ -75,6 +74,8 @@ class profile::ssh::base (
       before  => File['/etc/ssh/sshd_config.d/01-puppet.conf'],
       notify  => Service['sshd'],
     }
+  } else {
+    $host_certificate = undef
   }
 
   file { '/etc/ssh/sshd_config.d':
@@ -94,7 +95,7 @@ class profile::ssh::base (
         'gssapikexalgorithms'      => $gssapikexalgorithms,
         'kexalgorithms'            => $kexalgorithms,
         'hostkeyalgorithms'        => $hostkeyalgorithms,
-        'host_certificate'         => $sign_host ? { true => $host_certificate, false => undef },
+        'host_certificate'         => $host_certificate,
         'pubkeyacceptedalgorithms' => $pubkeyacceptedalgorithms,
         'required_rsa_size'        => $required_rsa_size,
       },
