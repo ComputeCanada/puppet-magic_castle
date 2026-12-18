@@ -32,7 +32,6 @@ class profile::freeipa::server::pkinit {
   }
   file { $config:
     content => stdlib::to_json_pretty({
-      'server' => $trusted['certname'],
       'domain' => lookup('profile::freeipa::base::ipa_domain'),
       'hosts'  => $hosts,
     }),
@@ -55,9 +54,12 @@ class profile::freeipa::server::pkinit {
     ],
   }
 
-  exec { 'publish signed IPA CA':
-    command => "${script} --publish",
-    unless  => "${script} --publish --check",
+  cms_signed_file { '/usr/share/ipa/html/mc-ipa-ca.p7m':
+    ensure  => present,
+    source  => '/etc/ipa/ca.crt',
+    cert    => "${ssl}/certs/${trusted['certname']}.pem",
+    key     => "${ssl}/private_keys/${trusted['certname']}.pem",
+    mode    => '0644',
     require => Service['krb5kdc'],
   }
 }

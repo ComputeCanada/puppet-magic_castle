@@ -9,6 +9,10 @@ RSpec::Core::RakeTask.new('spec:class_selection') do |task|
   task.pattern = 'spec/class_selection_spec.rb'
 end
 
+RSpec::Core::RakeTask.new('spec:cms_signed_file') do |task|
+  task.pattern = 'spec/cms_signed_file_spec.rb'
+end
+
 PuppetLint.configuration.send("disable_140chars")
 PuppetLint.configuration.log_format = "::%{kind} file=%{path},line=%{line},col=%{column},title=%{check}::%{message}"
 PuppetLint.configuration.fail_on_warnings = true
@@ -28,4 +32,5 @@ task :test => [
   :syntax,
   :lint,
   'spec:class_selection',
+  'spec:cms_signed_file',
 ]

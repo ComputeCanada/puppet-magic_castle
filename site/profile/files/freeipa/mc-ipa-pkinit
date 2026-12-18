@@ -1,12 +1,9 @@
 #!/usr/bin/python3
-"""Reconcile local FreeIPA host self-enrollment or publish its signed CA."""
+"""Reconcile local FreeIPA host self-enrollment."""
 import argparse
 import json
-import os
 from pathlib import Path
 import re
-import subprocess
-import tempfile
 
 from cryptography import x509
 from ipalib import api, errors
@@ -14,8 +11,6 @@ from ipalib import api, errors
 
 RULE = 'mc-puppet-hosts'
 SSL = Path('/etc/puppetlabs/puppet/ssl')
-CA = Path('/etc/ipa/ca.crt')
-BUNDLE = Path('/usr/share/ipa/html/mc-ipa-ca.p7m')
 
 
 def reconcile_hosts(hosts, check):
@@ -69,38 +64,11 @@ def reconcile_rule(domain, check):
     return True
 
 
-def publish_ca(server, check):
-    cert = SSL / 'certs' / f'{server}.pem'
-    key = SSL / 'private_keys' / f'{server}.pem'
-    if BUNDLE.exists():
-        # Pin the current signer, including its serial, to detect renewals.
-        result = subprocess.run([
-            'openssl', 'cms', '-verify', '-binary', '-inform', 'DER', '-in', BUNDLE,
-            '-noverify', '-nointern', '-certfile', cert,
-        ], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        if result.returncode == 0 and result.stdout == CA.read_bytes():
-            return True
-    if check:
-        return False
-    with tempfile.TemporaryDirectory(dir=BUNDLE.parent) as directory:
-        tmp = Path(directory) / BUNDLE.name
-        subprocess.run([
-            'openssl', 'cms', '-sign', '-binary', '-nodetach', '-outform', 'DER',
-            '-signer', cert, '-inkey', key, '-in', CA, '-out', tmp,
-        ], check=True)
-        tmp.chmod(0o644)
-        os.replace(tmp, BUNDLE)
-    return True
-
-
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--check', action='store_true')
-    parser.add_argument('--publish', action='store_true', help='Only manage the signed IPA CA bundle')
     args = parser.parse_args()
     config = json.loads(Path('/etc/ipa/mc-pkinit.json').read_text())
-    if args.publish:
-        return publish_ca(config['server'], args.check)
 
     domain = config['domain']
     hosts = {f'{name}.{domain}' for name in config['hosts']}
