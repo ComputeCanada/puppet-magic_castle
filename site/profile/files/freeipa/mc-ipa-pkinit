@@ -8,6 +8,7 @@ import re
 import subprocess
 import tempfile
 
+from cryptography import x509
 from ipalib import api, errors
 
 
@@ -38,11 +39,8 @@ def reconcile_hosts(hosts, check):
 
 
 def reconcile_rule(domain, check):
-    subject = subprocess.check_output([
-        'openssl', 'x509', '-in', SSL / 'certs/ca.pem', '-noout', '-subject',
-        '-nameopt', 'RFC2253',
-    ], text=True).strip().split('=', 1)[1]
-    issuer = re.escape(subject).replace(r'\ ', ' ')
+    ca = x509.load_pem_x509_certificate((SSL / 'certs/ca.pem').read_bytes())
+    issuer = re.escape(ca.subject.rfc4514_string()).replace(r'\ ', ' ')
     servers_dn = f'cn=ipaservers,cn=hostgroups,cn=accounts,{api.env.basedn}'
     rule = {
         'ipacertmapmatchrule': f'<ISSUER>^{issuer}$<SUBJECT>^CN=[a-zA-Z0-9_-]+$',
