@@ -2,8 +2,8 @@
 
 require 'uri'
 
-Puppet::Type.newtype(:cms_verified_file) do
-  @doc = 'Fetch an attached CMS bundle and install only content signed by the expected Puppet identity.'
+Puppet::Type.newtype(:jws_verified_file) do
+  @doc = 'Fetch the FreeIPA CA and verify its JWS with the public key pinned in the catalog.'
 
   ensurable
 
@@ -13,14 +13,14 @@ Puppet::Type.newtype(:cms_verified_file) do
   end
 
   newparam(:source) do
-    desc 'HTTP URL of the DER-encoded CMS bundle.'
+    desc 'HTTP URL of the compact JWS.'
     validate do |value|
       url = URI.parse(value)
       raise ArgumentError, 'Expected an HTTP URL' unless url.scheme == 'http' && url.host && !url.userinfo
     end
   end
 
-  newparam(:signer) { desc 'Expected Puppet certname of the sole signer.' }
+  newparam(:public_key) { desc 'Pinned PEM public key of the FreeIPA server.' }
 
   newparam(:unless_exists) do
     desc 'Skip provisioning when this local file already exists.'
@@ -37,7 +37,7 @@ Puppet::Type.newtype(:cms_verified_file) do
   validate do
     next if self[:ensure] == :absent
 
-    raise ArgumentError, 'A source and signer are required' unless self[:source] && !self[:signer].to_s.empty?
+    raise ArgumentError, 'A source and public key are required' unless self[:source] && !self[:public_key].to_s.empty?
   end
 
   # The transaction graph retries unsuitable resources after draining its ready

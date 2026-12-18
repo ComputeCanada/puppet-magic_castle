@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
-Puppet::Type.newtype(:cms_signed_file) do
-  @doc = 'Publish a DER-encoded CMS signature with its content and signer certificate on the agent.'
+Puppet::Type.newtype(:jws_signed_file) do
+  @doc = 'Publish the FreeIPA CA as a compact RS256 JWS.'
 
   ensurable do
     defaultvalues
@@ -20,7 +20,6 @@ Puppet::Type.newtype(:cms_signed_file) do
   end
 
   newparam(:source) { desc 'Local file to sign.' }
-  newparam(:cert) { desc 'Local PEM signer certificate.' }
   newparam(:key) { desc 'Local PEM signing key.' }
   newparam(:mode) do
     desc 'Octal permissions for the published bundle.'
@@ -31,7 +30,7 @@ Puppet::Type.newtype(:cms_signed_file) do
   validate do
     next if self[:ensure] == :absent
 
-    [:source, :cert, :key].each do |param|
+    [:source, :key].each do |param|
       file = self[param]
       raise ArgumentError, "#{param} must be an absolute path" unless file.is_a?(String) && file.start_with?('/')
       raise ArgumentError, "#{param} cannot be the destination" if File.expand_path(file) == File.expand_path(self[:path])
@@ -39,6 +38,6 @@ Puppet::Type.newtype(:cms_signed_file) do
   end
 
   autorequire(:file) do
-    [File.dirname(self[:path]), self[:source], self[:cert], self[:key]].compact
+    [File.dirname(self[:path]), self[:source], self[:key]].compact
   end
 end

@@ -55,10 +55,9 @@ class profile::freeipa::server::pkinit {
     ],
   }
 
-  cms_signed_file { '/usr/share/ipa/html/mc-ipa-ca.p7m':
+  jws_signed_file { '/usr/share/ipa/html/mc-ipa-ca.jws':
     ensure  => present,
     source  => '/etc/ipa/ca.crt',
-    cert    => "${ssl}/certs/${trusted['certname']}.pem",
     key     => "${ssl}/private_keys/${trusted['certname']}.pem",
     mode    => '0644',
     require => Service['krb5kdc'],

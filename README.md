@@ -820,11 +820,20 @@ autosigning. The Puppet certificate name must match the short Terraform
 inventory name. FreeIPA must support `--pkinit-identity` and SSSD must support
 `LDAPU1` certificate mapping. Image builds can still skip enrollment.
 
-The client downloads a signed copy of the IPA CA from the IPA server's
-`/ipa/config/mc-ipa-ca.p7m` endpoint. It checks the signature, the signer's
-hostname, Puppet CA chain and revocation list, then verifies the HTTPS
-certificate for the IPA alias. The IPA and Puppet servers can be separate
-hosts. Both CA certificates are supplied to PKINIT.
+The client downloads `/ipa/config/mc-ipa-ca.jws` from the IPA server and
+verifies the RS256 signature with the server's Puppet public key pinned in
+the client catalog. The signed file contains the IPA CA certificate. The
+client supplies both the IPA and Puppet CA certificates to PKINIT.
+
+When the IPA server is the primary Puppet server, each catalog compiler
+needs its public key at `/etc/puppetlabs/puppet/ssl/public_keys/<server>.pem`.
+For a separate IPA server, Puppet uses `puppet_public_key` from that host's
+Terraform inventory entry.
+
+Revoking the server's Puppet certificate alone does not invalidate JWS
+signatures. If the signing key is compromised, rotate it, update the public
+key on the compilers and republish the CA before enrolling clients. An older
+CA signed with the same key can still pass signature verification.
 
 ### parameters
 

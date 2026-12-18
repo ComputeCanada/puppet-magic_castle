@@ -1,12 +1,14 @@
 # frozen_string_literal: true
 
 require 'net/http'
-require 'openssl'
+require_relative '../../../puppet_x/profile/ipa_ca_jws'
 require 'tempfile'
 require 'timeout'
 
-Puppet::Type.type(:cms_verified_file).provide(:openssl) do
-  desc 'Authenticate CMS content with the local Puppet CA and revocation list.'
+Puppet::Type.type(:jws_verified_file).provide(:openssl) do
+  include PuppetX::Profile::IpaCaJws
+
+  desc 'Process compact RS256 signatures for the FreeIPA CA.'
 
   def exists?
     path = resource[:path]
@@ -61,7 +63,7 @@ Puppet::Type.type(:cms_verified_file).provide(:openssl) do
       raise IOError, "HTTP #{response.code}" unless response.is_a?(Net::HTTPOK)
 
       response.read_body do |chunk|
-        raise Puppet::Error, 'CMS bundle exceeds 1 MiB' if data.bytesize + chunk.bytesize > 1_048_576
+        raise Puppet::Error, 'JWS bundle exceeds 1 MiB' if data.bytesize + chunk.bytesize > 1_048_576
 
         data << chunk
       end
@@ -70,29 +72,6 @@ Puppet::Type.type(:cms_verified_file).provide(:openssl) do
   end
 
   def verify(encoded)
-    bundle = OpenSSL::PKCS7.new(encoded)
-    unless bundle.type == :signed && !bundle.detached? && bundle.to_der == encoded &&
-           bundle.signers.size == 1 && bundle.certificates&.size == 1
-      raise Puppet::Error, 'Expected an attached DER CMS bundle with exactly one signer certificate'
-    end
-
-    cert = bundle.certificates.first
-    unless cert.subject.to_a.map { |key, value, _| [key, value] } == [['CN', resource[:signer]]]
-      raise Puppet::Error, "Expected CMS signer CN=#{resource[:signer]}"
-    end
-
-    # Verify the signer for TLS client use separately from the S/MIME defaults
-    # of PKCS7.verify. Never trust a CA supplied in the HTTP response.
-    store = OpenSSL::X509::Store.new
-    store.add_file(Puppet[:localcacert])
-    store.add_file(Puppet[:hostcrl])
-    store.flags = OpenSSL::X509::V_FLAG_CRL_CHECK
-    store.purpose = OpenSSL::X509::PURPOSE_SSL_CLIENT
-    raise Puppet::Error, "Untrusted CMS signer: #{store.error_string}" unless store.verify(cert)
-
-    flags = OpenSSL::PKCS7::NOINTERN | OpenSSL::PKCS7::NOVERIFY | OpenSSL::PKCS7::BINARY
-    raise Puppet::Error, 'Invalid CMS signature' unless bundle.verify([cert], store, nil, flags)
-
-    bundle.data
+    verify_jws(encoded, resource[:public_key])
   end
 end

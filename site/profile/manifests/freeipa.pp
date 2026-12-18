@@ -116,7 +116,8 @@ class profile::freeipa::client::install {
   $fqdn = "${trusted['certname']}.${ipa_domain}"
   $ipaddress = lookup('terraform.self.local_ip')
   $server_ip = lookup('profile::freeipa::client::server_ip')
-  $servers = lookup('terraform.instances').filter |$name, $host| { $host['local_ip'] == $server_ip }
+  $instances = lookup('terraform.instances')
+  $servers = $instances.filter |$name, $host| { $host['local_ip'] == $server_ip }
   if $servers.length != 1 {
     fail("Expected exactly one FreeIPA server at ${server_ip}")
   }
@@ -125,10 +126,10 @@ class profile::freeipa::client::install {
   package { 'krb5-pkinit': ensure => installed }
 
   # Defer waiting for the signed IPA CA until independent work has finished.
-  cms_verified_file { '/run/mc-ipa-ca.crt':
+  jws_verified_file { '/run/mc-ipa-ca.crt':
     ensure        => present,
-    source        => "http://${server}.${ipa_domain}/ipa/config/mc-ipa-ca.p7m",
-    signer        => $server,
+    source        => "http://${server}.${ipa_domain}/ipa/config/mc-ipa-ca.jws",
+    public_key    => profile::ipa_signing_key($server, $instances),
     unless_exists => '/etc/ipa/default.conf',
     require       => [
       Package['ipa-client'],
@@ -157,7 +158,7 @@ class profile::freeipa::client::install {
       File['/sbin/mc-ipa-client-install'],
       File['/etc/NetworkManager/conf.d/zzz-puppet.conf'],
       Exec['set_hostname'],
-      Cms_verified_file['/run/mc-ipa-ca.crt'],
+      Jws_verified_file['/run/mc-ipa-ca.crt'],
       Augeas['sssd.conf'],
     ],
     creates   => '/etc/ipa/default.conf',
