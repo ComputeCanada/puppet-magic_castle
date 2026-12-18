@@ -849,17 +849,16 @@ profile::freeipa::client::skip_ipa_install: false
 
 This class configures files and services of a FreeIPA server.
 
-Puppet enables PKINIT on existing servers and configures the KDC to trust
-the Puppet CA and use its revocation list. The first run can restart the
-KDC. Apply the server configuration before rebuilding clients. Existing
-enrolled clients keep their current keytabs.
+Existing Magic Castle clusters must rebuild FreeIPA to adopt this version.
+The FreeIPA installer enables PKINIT by default. Puppet configures the KDC
+to trust the Puppet CA and use its revocation list. Finish provisioning the
+server before re-enrolling existing clients.
 
 The server pre-creates IPA hosts for inventory entries assigned
 `profile::freeipa`, including inactive pool nodes and excluding itself.
 The `mc-puppet-hosts` certificate mapping rule maps the Puppet certificate
 CN to an existing host's FQDN in the IPA domain and excludes members of
-FreeIPA's built-in `ipaservers` group. On upgrade, Puppet updates the rule
-in place and leaves the former host group unused.
+FreeIPA's built-in `ipaservers` group.
 
 Removing a host from Terraform alone does not prevent re-enrollment. Revoke
 its Puppet certificate and disable its IPA credentials when retiring it.

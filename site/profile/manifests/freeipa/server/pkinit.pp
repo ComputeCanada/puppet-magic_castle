@@ -4,14 +4,6 @@ class profile::freeipa::server::pkinit {
   $kdc = '/var/kerberos/krb5kdc'
   $hosts = profile::gethostnames_with_class('profile::freeipa') - [$trusted['certname']]
 
-  # Existing servers may have been installed with --no-pkinit.
-  exec { 'enable IPA PKINIT':
-    command => '/sbin/ipa-pkinit-manage enable',
-    unless  => '/sbin/ipa-pkinit-manage status | /usr/bin/grep -Fxq "PKINIT is enabled"',
-    require => Service['ipa'],
-    timeout => 600,
-  }
-
   $trust = {
     'puppet-ca.pem'  => ['pkinit_anchors', 'certs/ca.pem'],
     'puppet-crl.pem' => ['pkinit_revoke', 'crl.pem'],
@@ -20,7 +12,7 @@ class profile::freeipa::server::pkinit {
     file { "${kdc}/${name}":
       source  => "file://${ssl}/${settings[1]}",
       mode    => '0644',
-      require => Exec['enable IPA PKINIT'],
+      require => Service['ipa'],
       notify  => Service['krb5kdc'],
     }
     file_line { "KDC ${name}":
