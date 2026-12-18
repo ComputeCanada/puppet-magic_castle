@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Reconcile local FreeIPA host self-enrollment, then publish its signed CA."""
+"""Reconcile local FreeIPA host self-enrollment or publish its signed CA."""
 import argparse
 import json
 import os
@@ -66,8 +66,6 @@ def reconcile_rule(domain, check):
             api.Command.certmaprule_mod(RULE, **changes)
         if not enabled:
             api.Command.certmaprule_enable(RULE)
-    # The IPA KDC caches certificate mapping rules for five minutes.
-    subprocess.run(['systemctl', 'restart', 'krb5kdc'], check=True)
     return True
 
 
@@ -98,16 +96,19 @@ def publish_ca(server, check):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--check', action='store_true')
-    check = parser.parse_args().check
+    parser.add_argument('--publish', action='store_true', help='Only manage the signed IPA CA bundle')
+    args = parser.parse_args()
     config = json.loads(Path('/etc/ipa/mc-pkinit.json').read_text())
+    if args.publish:
+        return publish_ca(config['server'], args.check)
+
     domain = config['domain']
     hosts = {f'{name}.{domain}' for name in config['hosts']}
     api.bootstrap(in_server=True, context='server', confdir='/etc/ipa')
     api.finalize()
     # Use the local directory socket, without administrator passwords or tickets.
     api.Backend.ldap2.connect(autobind=True)
-    return (reconcile_hosts(hosts, check) and reconcile_rule(domain, check)
-            and publish_ca(config['server'], check))
+    return reconcile_hosts(hosts, args.check) and reconcile_rule(domain, args.check)
 
 
 if __name__ == '__main__':

@@ -12,7 +12,7 @@ class profile::freeipa::server::pkinit {
     file { "${kdc}/${name}":
       source  => "file://${ssl}/${settings[1]}",
       mode    => '0644',
-      require => Service['ipa'],
+      require => Exec['configure IPA host enrollment'],
       notify  => Service['krb5kdc'],
     }
     file_line { "KDC ${name}":
@@ -40,6 +40,8 @@ class profile::freeipa::server::pkinit {
     require => Exec['ipa-install'],
   }
 
+  # Only changes to the KDC trust files or directives trigger a refresh.
+  # Install the mapping first so the initial refresh picks it up.
   exec { 'configure IPA host enrollment':
     command => $script,
     unless  => "${script} --check",
@@ -49,7 +51,13 @@ class profile::freeipa::server::pkinit {
       File[$config],
       Exec['ipa_regen_cert'],
       Profile::Freeipa::Admin_exec['hbac_rules'],
-      Service['krb5kdc'],
+      Service['ipa'],
     ],
+  }
+
+  exec { 'publish signed IPA CA':
+    command => "${script} --publish",
+    unless  => "${script} --publish --check",
+    require => Service['krb5kdc'],
   }
 }

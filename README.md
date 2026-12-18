@@ -860,6 +860,10 @@ The `mc-puppet-hosts` certificate mapping rule maps the Puppet certificate
 CN to an existing host's FQDN in the IPA domain and excludes members of
 FreeIPA's built-in `ipaservers` group.
 
+Puppet configures the mapping before applying KDC trust changes and publishes
+the signed IPA CA after the KDC is running. Changes to the mapping alone take
+up to five minutes to take effect as the KDC cache expires.
+
 Removing a host from Terraform alone does not prevent re-enrollment. Revoke
 its Puppet certificate and disable its IPA credentials when retiring it.
 
