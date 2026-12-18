@@ -228,8 +228,6 @@ class profile::freeipa::server (
     fail('profile::freeipa::server::id_max must be greater than or equal to id_start')
   }
 
-  include cron
-
   file { '/etc/ipa':
     ensure => directory,
     owner  => 'root',
@@ -255,12 +253,19 @@ class profile::freeipa::server (
   $ipaddress = lookup('terraform.self.local_ip')
   $ds_domain = regsubst($realm, '\.', '-', 'G')
 
+  $certificates = '/usr/local/sbin/mc-ipa-certificates'
+  file { $certificates:
+    source => 'puppet:///modules/profile/freeipa/mc-ipa-certificates',
+    owner  => 'root',
+    group  => 'root',
+    mode   => '0700',
+  }
+
+  # Keep the passwords out of the long-running certificate wrapper's argv.
+  $install = shellquote('/usr/bin/env', "MC_IPA_DS=${ds_password}", "MC_IPA_ADMIN=${admin_password}", $certificates)
   $ipa_server_install_cmd = @("IPASERVERINSTALL"/L)
-    /sbin/ipa-server-install \
+    ${install} install ${fqdn} ${ipa_domain} \
     --setup-dns \
-    --hostname ${fqdn} \
-    --ds-password ${ds_password} \
-    --admin-password ${admin_password} \
     --idstart=${id_start} \
     --idmax=${id_max} \
     --ssh-trust-dns \
@@ -273,8 +278,6 @@ class profile::freeipa::server (
     --no-ntp \
     --allow-zone-overlap \
     --reverse-zone=${reverse_zone} \
-    --realm=${realm} \
-    --domain=${ipa_domain} \
     --dirsrv-config-file=/etc/ipa/dse-init.ldif \
     --no_hbac_allow
     | IPASERVERINSTALL
@@ -285,6 +288,7 @@ class profile::freeipa::server (
     timeout => 0,
     require => [
       Package['ipa-server-dns'],
+      File[$certificates],
       File['/etc/hosts'],
       File['/etc/ipa/dse-init.ldif'],
       File['/etc/ssh/sshd_config.d'],
@@ -354,16 +358,11 @@ class profile::freeipa::server (
     refreshonly => true,
   }
 
-  exec { 'ipa_regen_cert':
-    command   => "ipa-getcert resubmit -f /var/lib/ipa/certs/httpd.crt -w -D ipa-ca.${ipa_domain} -D ipa.${ipa_domain}",
-    path      => ['/bin', '/usr/bin', '/sbin','/usr/sbin'],
-    unless    => ["openssl verify -verify_hostname ipa.${ipa_domain} /var/lib/ipa/certs/httpd.crt"],
-    tries     => 5,
-    try_sleep => 10,
-    require   => [
-      Exec['ipa_server_base_config'],
-      Service['certmonger'],
-    ],
+  exec { 'renew IPA service certificates':
+    command => shellquote($certificates, 'renew', $fqdn, $ipa_domain),
+    unless  => shellquote($certificates, 'check', $fqdn, $ipa_domain),
+    timeout => 600,
+    require => [File[$certificates], Service['ipa']],
   }
 
   include profile::freeipa::server::pkinit
@@ -401,12 +400,6 @@ class profile::freeipa::server (
 
   ensure_resource('service', 'httpd', { 'ensure' => running, 'enable' => true, 'restart' => '/usr/bin/systemctl reload httpd' })
 
-  service { 'certmonger':
-    ensure  => running,
-    enable  => true,
-    require => Exec['ipa-install'],
-  }
-
   $named_service = 'named'
   $ipa_services = [
     "dirsrv@${ds_domain}",
@@ -414,7 +407,6 @@ class profile::freeipa::server (
     'kadmin',
     $named_service,
     'ipa-custodia',
-    'pki-tomcatd@pki-tomcat',
     'ipa-dnskeysyncd',
   ]
   service { $ipa_services:
@@ -491,18 +483,6 @@ class profile::freeipa::server (
 
   Service["dirsrv@${ds_domain}"] -> Service <| tag == 'profile::accounts' and title == 'mkhome' |>
   Service["dirsrv@${ds_domain}"] -> Service <| tag == 'profile::accounts' and title == 'mkproject' |>
-
-  # pki-tomcat has its own log rotation mechanism, but it does not properly clean file older than 7 days.
-  cron::job { 'clean_pki-tomcat_ca_debuglog':
-    minute      => '49',
-    hour        => '3',
-    date        => '*',
-    month       => '*',
-    weekday     => '*',
-    user        => 'root',
-    command     => 'find /var/log/pki/pki-tomcat/ca -maxdepth 1 -name debug.*.log -mtime +7 -delete',
-    description => 'clean pki-tomcat debug logs',
-  }
 
   # httpd-core rpm installs /etc/logrotate.d/httpd with postrotate = /bin/systemctl reload httpd
   # From our experience during winter 2026, the postrotate script would leave processes httpd

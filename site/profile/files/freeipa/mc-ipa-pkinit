@@ -34,6 +34,13 @@ def reconcile_hosts(hosts, check):
 
 
 def reconcile_rule(domain, check):
+    """Map each Puppet certificate's CN to its precreated IPA host for PKINIT.
+
+    The KDC trusts the Puppet CA, but FreeIPA's default mapping requires the
+    exact certificate on the host entry. Matching the CN to the short hostname
+    lets nodes enroll after certificate renewal without updating LDAP. Exclude
+    IPA servers so this rule cannot authorize their host principals.
+    """
     ca = x509.load_pem_x509_certificate((SSL / 'certs/ca.pem').read_bytes())
     issuer = re.escape(ca.subject.rfc4514_string()).replace(r'\ ', ' ')
     servers_dn = f'cn=ipaservers,cn=hostgroups,cn=accounts,{api.env.basedn}'

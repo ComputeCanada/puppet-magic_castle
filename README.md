@@ -850,9 +850,18 @@ profile::freeipa::client::skip_ipa_install: false
 This class configures files and services of a FreeIPA server.
 
 Existing Magic Castle clusters must rebuild FreeIPA to adopt this version.
-The FreeIPA installer enables PKINIT by default. Puppet configures the KDC
-to trust the Puppet CA and use its revocation list. Finish provisioning the
-server before re-enrolling existing clients.
+Finish provisioning the server before re-enrolling existing clients.
+
+Puppet installs FreeIPA without its integrated Dogtag CA. On the server,
+`mc-ipa-certificates` creates a dedicated CA and issues separate certificates
+for LDAP, HTTPS and Kerberos PKINIT. Puppet configures the KDC to trust
+the Puppet CA and use its revocation list for client authentication.
+
+Back up `/var/lib/mc-ipa-ca` securely with the FreeIPA server. It contains
+the private signing key, CA certificate and renewal deadline. Puppet renews
+the 365-day service certificates when 30 days remain and runs `ipactl restart`,
+briefly interrupting IPA services. Plan a manual CA rotation before the
+3650-day CA enters its final 30 days.
 
 The server pre-creates IPA hosts for inventory entries assigned
 `profile::freeipa`, including inactive pool nodes and excluding itself.

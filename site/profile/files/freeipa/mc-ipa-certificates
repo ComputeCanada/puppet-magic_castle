@@ -1,0 +1,187 @@
+#!/usr/bin/python3 -I
+"""Issue the local FreeIPA service certificates and install them without Dogtag."""
+import argparse
+from datetime import datetime, timedelta, timezone
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import tempfile
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.serialization import pkcs12
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+from pyasn1.codec.der.encoder import encode
+from pyasn1.type import char, tag, univ
+
+
+STATE = Path('/var/lib/mc-ipa-ca')
+IPA_CA = Path('/etc/ipa/ca.crt')
+RENEW_BEFORE = timedelta(days=30)
+
+
+def kdc_principal(realm):
+    """Encode krbtgt/REALM@REALM as a PKINIT KRB5PrincipalName (RFC 4556)."""
+    def explicit(number):
+        return tag.Tag(tag.tagClassContext, tag.tagFormatConstructed, number)
+
+    names = univ.SequenceOf(componentType=char.GeneralString()).subtype(explicitTag=explicit(1))
+    names.extend(['krbtgt', realm])
+    principal = univ.Sequence().subtype(explicitTag=explicit(1))
+    principal[0] = univ.Integer(2).subtype(explicitTag=explicit(0))
+    principal[1] = names
+    value = univ.Sequence()
+    value[0] = char.GeneralString(realm).subtype(explicitTag=explicit(0))
+    value[1] = principal
+    return x509.OtherName(x509.ObjectIdentifier('1.3.6.1.5.2.2'), encode(value))
+
+
+def new_key():
+    return rsa.generate_private_key(public_exponent=65537, key_size=3072)
+
+
+def certificate(cn, key, issuer, signing_key, now, expires, ca=False):
+    return (x509.CertificateBuilder()
+            .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)]))
+            .issuer_name(issuer)
+            .serial_number(x509.random_serial_number())
+            .public_key(key.public_key())
+            .not_valid_before(now - timedelta(minutes=5))
+            .not_valid_after(expires)
+            .add_extension(x509.BasicConstraints(ca, 0 if ca else None), critical=True)
+            .add_extension(x509.KeyUsage(digital_signature=True, content_commitment=False,
+                                         key_encipherment=not ca, data_encipherment=False,
+                                         key_agreement=False, key_cert_sign=ca, crl_sign=ca,
+                                         encipher_only=None, decipher_only=None), critical=True)
+            .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+            .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(signing_key.public_key()),
+                           critical=False))
+
+
+def authority(domain, now, install):
+    key_file = STATE / 'ca.key'
+    cert_file = STATE / 'ca.crt'
+    if install and not key_file.exists() and not cert_file.exists():
+        STATE.mkdir(mode=0o700, exist_ok=True)
+        key = new_key()
+        cn = f'Magic Castle IPA CA - {domain}'
+        issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])
+        ca = certificate(cn, key, issuer, key, now, now + timedelta(days=3650), ca=True)
+        ca = ca.sign(key, hashes.SHA256())
+        with key_file.open('xb') as stream:
+            stream.write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                           serialization.NoEncryption()))
+        cert_file.write_bytes(ca.public_bytes(serialization.Encoding.PEM))
+    else:
+        key = serialization.load_pem_private_key(key_file.read_bytes(), password=None)
+        ca = x509.load_pem_x509_certificate(cert_file.read_bytes())
+        if key.public_key().public_numbers() != ca.public_key().public_numbers():
+            raise RuntimeError('IPA CA key and certificate do not match')
+        if not install and ca.public_bytes(serialization.Encoding.PEM) not in IPA_CA.read_bytes():
+            raise RuntimeError('Local signing CA is missing from the installed IPA trust bundle')
+    return key, ca
+
+
+def issue(directory, host, domain, now, expires, ca_key, ca):
+    pin = secrets.token_urlsafe(32)
+    bundles = {}
+    for service in ('dirsrv', 'http', 'pkinit'):
+        key = new_key()
+        names = [x509.DNSName(host)]
+        if service == 'pkinit':
+            names.append(kdc_principal(domain.upper()))
+            usage = x509.ObjectIdentifier('1.3.6.1.5.2.3.5')
+        else:
+            names.append(x509.DNSName(f'ipa.{domain}'))
+            if service == 'http':
+                names.append(x509.DNSName(f'ipa-ca.{domain}'))
+            usage = ExtendedKeyUsageOID.SERVER_AUTH
+        cert = (certificate(host, key, ca.subject, ca_key, now, expires)
+                .add_extension(x509.SubjectAlternativeName(names), critical=False)
+                .add_extension(x509.ExtendedKeyUsage([usage]), critical=False)
+                .sign(ca_key, hashes.SHA256()))
+        path = directory / f'{service}.p12'
+        path.touch(mode=0o600, exist_ok=False)
+        path.write_bytes(pkcs12.serialize_key_and_certificates(
+            service.encode(), key, cert, None, serialization.BestAvailableEncryption(pin.encode())))
+        bundles[service] = str(path)
+    return bundles, pin
+
+
+def renew(bundles, pin):
+    # Use the replacement routines from ipa-server-certinstall over local
+    # LDAP autobind so renewal needs no Directory Manager password or ticket.
+    from ipalib import api
+    from ipaserver.install.ipa_server_certinstall import ServerCertInstall
+
+    api.bootstrap(in_server=True, context='server', confdir='/etc/ipa')
+    api.finalize()
+    api.Backend.ldap2.connect(autobind=True)
+    try:
+        ServerCertInstall.make_parser()
+        for service, option in [('http', '--http'), ('pkinit', '--kdc'), ('dirsrv', '--dirsrv')]:
+            options, args = ServerCertInstall.option_parser.parse_args([option, '--pin', pin, bundles[service]])
+            installer = ServerCertInstall(options, args)
+            if options.http:
+                installer.replace_http_cert()
+            elif options.kdc:
+                installer.replace_kdc_cert()
+            else:
+                installer.install_dirsrv_cert()
+    finally:
+        api.Backend.ldap2.disconnect()
+    subprocess.run(['/usr/sbin/ipactl', 'restart'], check=True)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('action', choices=['install', 'check', 'renew'])
+    parser.add_argument('host')
+    parser.add_argument('domain')
+    parser.add_argument('installer_args', nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    now = datetime.now(timezone.utc)
+    # All three certificates share a lifetime. Record the deadline only after
+    # the installer or the entire replacement and restart has succeeded.
+    deadline = STATE / 'renew-at'
+    if args.action == 'check':
+        return 0 if deadline.is_file() and now < datetime.fromisoformat(deadline.read_text()) else 1
+
+    install = args.action == 'install'
+    old_mask = os.umask(0o077)
+    try:
+        key, ca = authority(args.domain, now, install)
+    finally:
+        os.umask(old_mask)
+    ca_expiry = (ca.not_valid_after_utc if hasattr(ca, 'not_valid_after_utc')
+                 else ca.not_valid_after.replace(tzinfo=timezone.utc))
+    expires = min(now + timedelta(days=365), ca_expiry)
+    if expires <= now + RENEW_BEFORE:
+        raise RuntimeError('IPA root CA expires within 30 days. Rotate the CA before renewing certificates.')
+
+    with tempfile.TemporaryDirectory(dir='/run', prefix='mc-ipa-') as directory:
+        bundles, pin = issue(Path(directory), args.host, args.domain, now, expires, key, ca)
+        if install:
+            command = ['/sbin/ipa-server-install', '--hostname', args.host,
+                       '--domain', args.domain, '--realm', args.domain.upper(),
+                       '--ds-password', os.environ.pop('MC_IPA_DS'),
+                       '--admin-password', os.environ.pop('MC_IPA_ADMIN'),
+                       '--ca-cert-file', str(STATE / 'ca.crt'), *args.installer_args]
+            for service, path in bundles.items():
+                command.extend([f'--{service}-cert-file', path, f'--{service}-pin', pin])
+            # Avoid including installer credentials in a CalledProcessError.
+            status = subprocess.run(command).returncode
+            if status:
+                return status
+        else:
+            renew(bundles, pin)
+    pending = STATE / 'renew-at.tmp'
+    pending.write_text((expires - RENEW_BEFORE).isoformat())
+    pending.replace(deadline)
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

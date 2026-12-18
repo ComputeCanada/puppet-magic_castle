@@ -48,7 +48,8 @@ class profile::freeipa::server::pkinit {
     require => [
       File[$script],
       File[$config],
-      Exec['ipa_regen_cert'],
+      Exec['ipa_server_base_config'],
+      Exec['renew IPA service certificates'],
       Exec['hbac_rules'],
       Service['ipa'],
     ],
