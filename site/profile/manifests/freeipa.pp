@@ -124,21 +124,15 @@ class profile::freeipa::client::install {
 
   package { 'krb5-pkinit': ensure => installed }
 
-  # Finish independent work before waiting for the IPA server.
-  yield_once { 'ipa enrollment':
-    require => Package['krb5-pkinit'],
-    before  => Exec['ipa_pkinit'],
-  }
-
-  # Wait for the signed IPA CA published after host provisioning.
-  exec { 'ipa_pkinit':
-    command   => shellquote('/sbin/mc-ipa-client-install', '--prepare', $server, $ipa_domain),
-    creates   => '/etc/ipa/default.conf',
-    tries     => 120,
-    try_sleep => 10,
-    require   => [
-      File['/sbin/mc-ipa-client-install'],
+  # Defer waiting for the signed IPA CA until independent work has finished.
+  cms_verified_file { '/run/mc-ipa-ca.crt':
+    ensure        => present,
+    source        => "http://${server}.${ipa_domain}/ipa/config/mc-ipa-ca.p7m",
+    signer        => $server,
+    unless_exists => '/etc/ipa/default.conf',
+    require       => [
       Package['ipa-client'],
+      Package['krb5-pkinit'],
       Exec['ipa-client-uninstall_bad-hostname'],
       Exec['ipa-client-uninstall_bad-server'],
     ],
@@ -163,7 +157,7 @@ class profile::freeipa::client::install {
       File['/sbin/mc-ipa-client-install'],
       File['/etc/NetworkManager/conf.d/zzz-puppet.conf'],
       Exec['set_hostname'],
-      Exec['ipa_pkinit'],
+      Cms_verified_file['/run/mc-ipa-ca.crt'],
       Augeas['sssd.conf'],
     ],
     creates   => '/etc/ipa/default.conf',

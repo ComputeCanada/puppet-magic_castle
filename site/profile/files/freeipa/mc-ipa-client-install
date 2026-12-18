@@ -3,26 +3,6 @@ set -euo pipefail
 
 ssl=/etc/puppetlabs/puppet/ssl
 ca=/run/mc-ipa-ca.crt
-if [[ $1 == --prepare ]]; then
-  server=$2
-  domain=$3
-  tmp=$(mktemp -d /run/mc-ipa.XXXXXXXX)
-  trap 'rm -rf -- "$tmp"' EXIT
-
-  # The transport is untrusted. Verify the signature, then authenticate its
-  # sole signer as the IPA server using only the local Puppet trust store.
-  curl -fsS --max-time 10 --max-filesize 1048576 --noproxy '*' \
-    "http://$server.$domain/ipa/config/mc-ipa-ca.p7m" -o "$tmp/bundle"
-  openssl cms -verify -binary -inform DER -in "$tmp/bundle" -noverify \
-    -signer "$tmp/signer" -out "$tmp/ca"
-  [[ $(grep -c 'BEGIN CERTIFICATE' "$tmp/signer") == 1 ]] || exit 1
-  subject=$(openssl x509 -in "$tmp/signer" -noout -subject -nameopt RFC2253)
-  [[ $subject == "subject=CN=$server" ]] || exit 1
-  openssl verify -trusted "$ssl/certs/ca.pem" -crl_check -CRLfile "$ssl/crl.pem" \
-    -purpose sslclient "$tmp/signer"
-  mv -f "$tmp/ca" "$ca"
-  exit 0
-fi
 
 name=$1
 shift
