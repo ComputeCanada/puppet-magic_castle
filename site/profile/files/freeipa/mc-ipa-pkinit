@@ -1,0 +1,90 @@
+#!/usr/bin/python3 -I
+"""Reconcile local FreeIPA host self-enrollment."""
+import argparse
+import json
+from pathlib import Path
+import re
+
+from cryptography import x509
+from ipalib import api, errors
+
+
+RULE = 'mc-puppet-hosts'
+SSL = Path('/etc/puppetlabs/puppet/ssl')
+
+
+def reconcile_hosts(hosts, check):
+    result = api.Command.host_find(pkey_only=True, sizelimit=0)
+    existing = {entry['fqdn'][0] for entry in result['result']}
+    for fqdn in sorted(hosts - existing):
+        if result['truncated']:
+            # Directory limits can hide an existing host from the search.
+            try:
+                api.Command.host_show(fqdn)
+                continue
+            except errors.NotFound:
+                pass
+        if check:
+            return False
+        try:
+            api.Command.host_add(fqdn, force=True)
+        except errors.DuplicateEntry:
+            pass  # Another process created the host after the search.
+    return True
+
+
+def reconcile_rule(domain, check):
+    """Map each Puppet certificate's CN to its precreated IPA host for PKINIT.
+
+    The KDC trusts the Puppet CA, but FreeIPA's default mapping requires the
+    exact certificate on the host entry. Matching the CN to the short hostname
+    lets nodes enroll after certificate renewal without updating LDAP. Exclude
+    IPA servers so this rule cannot authorize their host principals.
+    """
+    ca = x509.load_pem_x509_certificate((SSL / 'certs/ca.pem').read_bytes())
+    issuer = re.escape(ca.subject.rfc4514_string()).replace(r'\ ', ' ')
+    servers_dn = f'cn=ipaservers,cn=hostgroups,cn=accounts,{api.env.basedn}'
+    rule = {
+        'ipacertmapmatchrule': f'<ISSUER>^{issuer}$<SUBJECT>^CN=[a-zA-Z0-9_-]+$',
+        'ipacertmapmaprule': (
+            f'LDAPU1:(&(objectClass=ipaHost)(!(memberOf={servers_dn}))'
+            f'(fqdn={{subject_dn_component.cn}}.{domain}))'
+        ),
+    }
+    try:
+        old = api.Command.certmaprule_show(RULE)['result']
+    except errors.NotFound:
+        if check:
+            return False
+        api.Command.certmaprule_add(RULE, **rule)
+    else:
+        changes = {k: v for k, v in rule.items() if old.get(k) != [v]}
+        enabled = old['ipaenabledflag'][0]
+        if enabled and not changes:
+            return True
+        if check:
+            return False
+        if changes:
+            api.Command.certmaprule_mod(RULE, **changes)
+        if not enabled:
+            api.Command.certmaprule_enable(RULE)
+    return True
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--check', action='store_true')
+    args = parser.parse_args()
+    config = json.loads(Path('/etc/ipa/mc-pkinit.json').read_text())
+
+    domain = config['domain']
+    hosts = {f'{name}.{domain}' for name in config['hosts']}
+    api.bootstrap(in_server=True, context='server', confdir='/etc/ipa')
+    api.finalize()
+    # Use the local directory socket, without administrator passwords or tickets.
+    api.Backend.ldap2.connect(autobind=True)
+    return reconcile_hosts(hosts, args.check) and reconcile_rule(domain, args.check)
+
+
+if __name__ == '__main__':
+    raise SystemExit(0 if main() else 1)

@@ -1,4 +1,9 @@
-#!/bin/bash
+from ipalib import api
+
+api.bootstrap(in_server=True, context='server', confdir='/etc/ipa')
+api.finalize()
+api.Backend.ldap2.connect(autobind=True)
+
 # 1. Create a hostgroup for each tag
 # 2. Create an automember rule for each hostgroup
 # 3. Add a condition to the automember rule for each prefix with that tag
@@ -17,7 +22,7 @@ api.Command.batch(
 <% }} -%>
 <% $prefixes_tags.each |$prefix, $tags| { -%>
 <% $tags.each |$tag| { -%>
-  { 'method': 'automember_add_condition', 'params': [['<%= $tag %>'], {'type': 'hostgroup', 'key': 'fqdn', 'automemberinclusiveregex': "^<%= $prefix %>\d+.<%= $ipa_domain %>$"}] },
+  { 'method': 'automember_add_condition', 'params': [['<%= $tag %>'], {'type': 'hostgroup', 'key': 'fqdn', 'automemberinclusiveregex': r"^<%= $prefix %>\d+.<%= $ipa_domain %>$"}] },
 <% }} -%>
   { 'method': 'automember_rebuild', 'params': [[], {'type': 'hostgroup'}] },
 )

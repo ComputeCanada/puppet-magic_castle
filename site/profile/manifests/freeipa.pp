@@ -45,10 +45,7 @@ class profile::freeipa::client (
   include profile::sssd::client
 
   $ipa_domain = lookup('profile::freeipa::base::ipa_domain')
-  $admin_password = lookup('profile::freeipa::server::admin_password')
-  $fqdn = "${facts['networking']['hostname']}.${ipa_domain}"
-  $realm = upcase($ipa_domain)
-  $ipaddress = lookup('terraform.self.local_ip')
+  $fqdn = "${trusted['certname']}.${ipa_domain}"
 
   if $facts['virtual'] =~ /^(container|lxc).*$/ {
     file_line { 'chronyd_disable_clock_control':
@@ -116,60 +113,44 @@ class profile::freeipa::client (
 
 class profile::freeipa::client::install {
   $ipa_domain = lookup('profile::freeipa::base::ipa_domain')
-  $admin_password = lookup('profile::freeipa::server::admin_password')
-  $fqdn = "${facts['networking']['hostname']}.${ipa_domain}"
-  $realm = upcase($ipa_domain)
+  $fqdn = "${trusted['certname']}.${ipa_domain}"
   $ipaddress = lookup('terraform.self.local_ip')
-
-  # We want to wait for the FreeIPA server to be fully configured
-  # before launching the FreeIPA client install. The mechanism we
-  # found thus far to validate the server is operational is to
-  # try to fetch the SSL certificate of the host ipa on port 443.
-  # We wait at most 20 minutes - polling every 10 seconds (polling_frequency)
-  # at most 120 times (max_retries). We chose 20 minutes as it
-  # the most time require to fully configure a node with the mgmt
-  # tag as of Magic Castle 15.
-  exec { 'is_ipa-client_installed':
-    command  => ':',
-    provider => shell,
-    unless   => ['/usr/bin/test -f /etc/ipa/default.conf'],
-    notify   => Wait_for['ipa_https'],
+  $server_ip = lookup('profile::freeipa::client::server_ip')
+  $instances = lookup('terraform.instances')
+  $servers = $instances.filter |$name, $host| { $host['local_ip'] == $server_ip }
+  if $servers.length != 1 {
+    fail("Expected exactly one FreeIPA server at ${server_ip}")
   }
-  wait_for { 'ipa_https':
-    query             => "openssl s_client -showcerts -connect ipa:443 </dev/null 2> /dev/null | openssl x509 -noout -ext subjectAltName | grep --quiet DNS:ipa.${ipa_domain}",
-    exit_code         => 0,
-    polling_frequency => 10,
-    max_retries       => 120,
-    refreshonly       => true,
-    subscribe         => [
+  $server = $servers.keys[0]
+
+  package { 'krb5-pkinit': ensure => installed }
+
+  # Defer waiting for the signed IPA CA until independent work has finished.
+  jws_verified_file { '/run/mc-ipa-ca.crt':
+    ensure        => present,
+    source        => "http://${server}.${ipa_domain}/ipa/config/mc-ipa-ca.jws",
+    public_key    => profile::ipa_signing_key($server, $instances),
+    unless_exists => '/etc/ipa/default.conf',
+    require       => [
       Package['ipa-client'],
+      Package['krb5-pkinit'],
       Exec['ipa-client-uninstall_bad-hostname'],
       Exec['ipa-client-uninstall_bad-server'],
     ],
   }
 
-  # Make sure heavy lifting operations are done before waiting on mgmt1
-  Archive <| |> -> Wait_for['ipa_https']
-  Package <| |> -> Wait_for['ipa_https']
-  Selinux::Module <| |> -> Wait_for['ipa_https']
-  Selinux::Boolean <| |> -> Wait_for['ipa_https']
-  Selinux::Exec_restorecon <| |> -> Wait_for['ipa_https']
-  Uv::Venv <| |> -> Wait_for['ipa_https']
-
   $ipa_client_install_cmd = @("IPACLIENTINSTALL"/L)
-    /sbin/mc-ipa-client-install \
+    /sbin/mc-ipa-client-install ${trusted['certname']} \
     --domain ${ipa_domain} \
     --hostname ${fqdn} \
     --ip-address ${ipaddress} \
     --ssh-trust-dns \
     --unattended \
-    --force-join \
-    -p admin \
-    -w ${admin_password}
+    --force-join
     | IPACLIENTINSTALL
 
   exec { 'ipa-install':
-    command   => Sensitive($ipa_client_install_cmd),
+    command   => $ipa_client_install_cmd,
     tries     => 2,
     try_sleep => 60,
     require   => [
@@ -177,7 +158,7 @@ class profile::freeipa::client::install {
       File['/sbin/mc-ipa-client-install'],
       File['/etc/NetworkManager/conf.d/zzz-puppet.conf'],
       Exec['set_hostname'],
-      Wait_for['ipa_https'],
+      Jws_verified_file['/run/mc-ipa-ca.crt'],
       Augeas['sssd.conf'],
     ],
     creates   => '/etc/ipa/default.conf',
@@ -248,8 +229,6 @@ class profile::freeipa::server (
     fail('profile::freeipa::server::id_max must be greater than or equal to id_start')
   }
 
-  include cron
-
   file { '/etc/ipa':
     ensure => directory,
     owner  => 'root',
@@ -270,17 +249,46 @@ class profile::freeipa::server (
   }
 
   $realm = upcase($ipa_domain)
-  $fqdn = "${facts['networking']['hostname']}.${ipa_domain}"
+  $fqdn = "${trusted['certname']}.${ipa_domain}"
   $reverse_zone = profile::getreversezone()
   $ipaddress = lookup('terraform.self.local_ip')
   $ds_domain = regsubst($realm, '\.', '-', 'G')
 
-  $ipa_server_install_cmd = @("IPASERVERINSTALL"/L)
-    /sbin/ipa-server-install \
+  $certificates = '/usr/local/sbin/mc-ipa-certificates'
+  file { $certificates:
+    source => 'puppet:///modules/profile/freeipa/mc-ipa-certificates',
+    owner  => 'root',
+    group  => 'root',
+    mode   => '0700',
+  }
+
+  exec { 'generate IPA certificates':
+    command => shellquote($certificates, 'generate', $fqdn, $ipa_domain),
+    creates => '/etc/ipa/default.conf',
+    require => [
+      Package['ipa-server-dns'],
+      File[$certificates],
+      File['/etc/hosts'],
+      File['/etc/ipa/dse-init.ldif'],
+      File['/etc/ssh/sshd_config.d'],
+    ],
+  }
+
+  # FreeIPA requires explicit empty PINs for unattended use of unencrypted
+  # bundles. A dependent File resource would skip cleanup on install failure.
+  $ipa_server_install_cmd = @("IPASERVERINSTALL"/L$)
+    trap '/usr/bin/rm -rf -- /run/mc-ipa' EXIT
+    set -- "--ds-password=\$MC_IPA_DS" "--admin-password=\$MC_IPA_ADMIN"
+    unset MC_IPA_DS MC_IPA_ADMIN
+    /sbin/ipa-server-install "\$@" \
+    --hostname=${fqdn} \
+    --domain=${ipa_domain} \
+    --realm=${realm} \
+    --ca-cert-file=/var/lib/mc-ipa-ca/ca.crt \
+    --dirsrv-cert-file=/run/mc-ipa/dirsrv.p12 --dirsrv-pin= \
+    --http-cert-file=/run/mc-ipa/http.p12 --http-pin= \
+    --pkinit-cert-file=/run/mc-ipa/pkinit.p12 --pkinit-pin= \
     --setup-dns \
-    --hostname ${fqdn} \
-    --ds-password ${ds_password} \
-    --admin-password ${admin_password} \
     --idstart=${id_start} \
     --idmax=${id_max} \
     --ssh-trust-dns \
@@ -290,26 +298,23 @@ class profile::freeipa::server (
     --no-host-dns \
     --no-dnssec-validation \
     --no-ui-redirect \
-    --no-pkinit \
     --no-ntp \
     --allow-zone-overlap \
     --reverse-zone=${reverse_zone} \
-    --realm=${realm} \
-    --domain=${ipa_domain} \
     --dirsrv-config-file=/etc/ipa/dse-init.ldif \
-    --no_hbac_allow
+    --no_hbac_allow && \
+    /usr/bin/mv -f /var/lib/mc-ipa-ca/renew-at.tmp /var/lib/mc-ipa-ca/renew-at
     | IPASERVERINSTALL
 
   exec { 'ipa-install':
-    command => Sensitive($ipa_server_install_cmd),
+    # Exec redacts the command, but cannot redact its environment parameter.
+    command => Sensitive([
+      '/usr/bin/env', "MC_IPA_DS=${ds_password}", "MC_IPA_ADMIN=${admin_password}",
+      '/bin/sh', '-c', $ipa_server_install_cmd,
+    ]),
     creates => '/etc/ipa/default.conf',
     timeout => 0,
-    require => [
-      Package['ipa-server-dns'],
-      File['/etc/hosts'],
-      File['/etc/ipa/dse-init.ldif'],
-      File['/etc/ssh/sshd_config.d'],
-    ],
+    require => Exec['generate IPA certificates'],
     notify  => [
       Service['systemd-logind'],
       Service['sssd'],
@@ -337,12 +342,19 @@ class profile::freeipa::server (
     require => Exec['ipa-install'],
   }
 
+  # Run on the IPA server through the local directory socket. Keep these
+  # execs in this class so enrollment can proceed early in the catalog.
   $ipa_server_base_config = @("EOF")
+    from ipalib import api
+
+    api.bootstrap(in_server=True, context='server', confdir='/etc/ipa')
+    api.finalize()
+    api.Backend.ldap2.connect(autobind=True)
     api.Command.batch(
       { 'method': 'config_mod', 'params': [[], {'ipauserauthtype': 'otp'}]},
       { 'method': 'config_mod', 'params': [[], {'ipadefaultloginshell': '/bin/bash'}]},
       { 'method': 'pwpolicy_add', 'params': [['admins'], {'krbminpwdlife': 0, 'krbmaxpwdlife': 0, 'cospriority': 1}]},
-      { 'method': 'dnsrecord_add', 'params': [['${ipa_domain}', 'ipa'], {'cnamerecord': '${facts['networking']['hostname']}'}]},
+      { 'method': 'dnsrecord_add', 'params': [['${ipa_domain}', 'ipa'], {'cnamerecord': '${trusted['certname']}'}]},
       { 'method': 'host_add', 'params': [['ipa.${ipa_domain}'], {'force': True}]},
       { 'method': 'service_add_principal', 'params': [['HTTP/${fqdn}', 'HTTP/ipa.${ipa_domain}'], {}]},
       { 'method': 'service_add_principal', 'params': [['ldap/${fqdn}', 'ldap/ipa.${ipa_domain}'], {}]},
@@ -350,17 +362,15 @@ class profile::freeipa::server (
     |EOF
 
   file { '/etc/ipa/ipa_server_base_config.py':
+    mode    => '0600',
     content => $ipa_server_base_config,
     require => File['/etc/ipa'],
   }
 
-  profile::freeipa::admin_exec { 'ipa_server_base_config':
-    command     => 'ipa console /etc/ipa/ipa_server_base_config.py',
+  exec { 'ipa_server_base_config':
+    command     => '/usr/bin/python3 -I /etc/ipa/ipa_server_base_config.py',
     refreshonly => true,
-    require     => [
-      File['/etc/ipa/ipa_server_base_config.py'],
-      Exec['ipa-install'],
-    ],
+    require     => Exec['ipa-install'],
     subscribe   => File['/etc/ipa/ipa_server_base_config.py'],
   }
 
@@ -370,23 +380,19 @@ class profile::freeipa::server (
     refreshonly => true,
   }
 
-  exec { 'ipa_regen_cert':
-    command   => "ipa-getcert resubmit -f /var/lib/ipa/certs/httpd.crt -w -D ipa-ca.${ipa_domain} -D ipa.${ipa_domain}",
-    path      => ['/bin', '/usr/bin', '/sbin','/usr/sbin'],
-    unless    => ["openssl verify -verify_hostname ipa.${ipa_domain} /var/lib/ipa/certs/httpd.crt"],
-    tries     => 5,
-    try_sleep => 10,
-    require   => [
-      Profile::Freeipa::Admin_exec['ipa_server_base_config'],
-      Service['certmonger'],
-    ],
+  exec { 'renew IPA service certificates':
+    command => shellquote($certificates, 'renew', $fqdn, $ipa_domain),
+    unless  => shellquote($certificates, 'check', $fqdn, $ipa_domain),
+    timeout => 600,
+    require => [File[$certificates], Service['ipa']],
   }
 
+  include profile::freeipa::server::pkinit
   $instances = lookup('terraform.instances')
   $tags = unique(flatten($instances.map |$key, $values| { $values['tags'] }))
   $prefixes_tags = Hash(unique($instances.map |$key, $values| { [$values['prefix'], $values['tags']] }))
   file { '/etc/ipa/hbac_rules.py':
-    mode    => '0700',
+    mode    => '0600',
     content => epp(
       'profile/freeipa/hbac_rules.py',
       {
@@ -399,8 +405,8 @@ class profile::freeipa::server (
     require => File['/etc/ipa'],
   }
 
-  profile::freeipa::admin_exec { 'hbac_rules':
-    command     => 'ipa console /etc/ipa/hbac_rules.py',
+  exec { 'hbac_rules':
+    command     => '/usr/bin/python3 -I /etc/ipa/hbac_rules.py',
     refreshonly => true,
     subscribe   => [
       File['/etc/ipa/hbac_rules.py'],
@@ -416,12 +422,6 @@ class profile::freeipa::server (
 
   ensure_resource('service', 'httpd', { 'ensure' => running, 'enable' => true, 'restart' => '/usr/bin/systemctl reload httpd' })
 
-  service { 'certmonger':
-    ensure  => running,
-    enable  => true,
-    require => Exec['ipa-install'],
-  }
-
   $named_service = 'named'
   $ipa_services = [
     "dirsrv@${ds_domain}",
@@ -429,7 +429,6 @@ class profile::freeipa::server (
     'kadmin',
     $named_service,
     'ipa-custodia',
-    'pki-tomcatd@pki-tomcat',
     'ipa-dnskeysyncd',
   ]
   service { $ipa_services:
@@ -506,18 +505,6 @@ class profile::freeipa::server (
 
   Service["dirsrv@${ds_domain}"] -> Service <| tag == 'profile::accounts' and title == 'mkhome' |>
   Service["dirsrv@${ds_domain}"] -> Service <| tag == 'profile::accounts' and title == 'mkproject' |>
-
-  # pki-tomcat has its own log rotation mechanism, but it does not properly clean file older than 7 days.
-  cron::job { 'clean_pki-tomcat_ca_debuglog':
-    minute      => '49',
-    hour        => '3',
-    date        => '*',
-    month       => '*',
-    weekday     => '*',
-    user        => 'root',
-    command     => 'find /var/log/pki/pki-tomcat/ca -maxdepth 1 -name debug.*.log -mtime +7 -delete',
-    description => 'clean pki-tomcat debug logs',
-  }
 
   # httpd-core rpm installs /etc/logrotate.d/httpd with postrotate = /bin/systemctl reload httpd
   # From our experience during winter 2026, the postrotate script would leave processes httpd

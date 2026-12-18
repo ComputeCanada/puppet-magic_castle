@@ -810,7 +810,30 @@ profile::freeipa::base::ipa_domain: "int.%{lookup('terraform.data.domain_name')}
 
 ## `profile::freeipa::client`
 
-This class install packages, and configures files and services of a FreeIPA client.
+This class installs packages and configures a FreeIPA client. Initial enrollment
+and re-enrollment use Kerberos PKINIT with the agent's Puppet certificate and
+private key. The client requests its own `host/<fqdn>` principal. The client
+installation command does not need an IPA administrator password.
+
+Use a Magic Castle deployment with per-host Puppet keys and inventory-based
+autosigning. The Puppet certificate name must match the short Terraform
+inventory name. FreeIPA must support `--pkinit-identity` and SSSD must support
+`LDAPU1` certificate mapping. Image builds can still skip enrollment.
+
+The client downloads `/ipa/config/mc-ipa-ca.jws` from the IPA server and
+verifies the RS256 signature with the server's Puppet public key pinned in
+the client catalog. The signed file contains the IPA CA certificate. The
+client supplies both the IPA and Puppet CA certificates to PKINIT.
+
+When the IPA server is the primary Puppet server, each catalog compiler
+needs its public key at `/etc/puppetlabs/puppet/ssl/public_keys/<server>.pem`.
+For a separate IPA server, Puppet uses `puppet_public_key` from that host's
+Terraform inventory entry.
+
+Revoking the server's Puppet certificate alone does not invalidate JWS
+signatures. If the signing key is compromised, rotate it, update the public
+key on the compilers and republish the CA before enrolling clients. An older
+CA signed with the same key can still pass signature verification.
 
 ### parameters
 
@@ -834,6 +857,39 @@ profile::freeipa::client::skip_ipa_install: false
 ## `profile::freeipa::server`
 
 This class configures files and services of a FreeIPA server.
+
+Existing Magic Castle clusters must rebuild FreeIPA to adopt this version.
+Finish provisioning the server before re-enrolling existing clients.
+
+Puppet installs FreeIPA without its integrated Dogtag CA. On the server,
+`mc-ipa-certificates generate` creates a dedicated CA and issues separate
+certificates for LDAP, HTTPS and Kerberos PKINIT. It stages passwordless
+PKCS#12 bundles in the root-only directory `/run/mc-ipa`. Puppet runs
+`ipa-server-install` with explicit empty PINs and removes the bundles when
+the installer exits, including on failure. Puppet configures the KDC to
+trust the Puppet CA and use its revocation list for client authentication.
+
+Back up `/var/lib/mc-ipa-ca` securely with the FreeIPA server. It contains
+the private signing key, CA certificate and renewal deadline. Puppet renews
+all three 365-day service certificates together when 30 days remain. Renewal
+uses local LDAP autobind and removes its temporary bundles before running
+`ipactl restart`. Allow for an interruption to IPA services, especially if
+Apache reaches its shutdown timeout. The deadline advances only after a
+successful restart, so Puppet retries failed renewals. Plan a manual CA
+rotation before the 3650-day CA enters its final 30 days.
+
+The server pre-creates IPA hosts for inventory entries assigned
+`profile::freeipa`, including inactive pool nodes and excluding itself.
+The `mc-puppet-hosts` certificate mapping rule maps the Puppet certificate
+CN to an existing host's FQDN in the IPA domain and excludes members of
+FreeIPA's built-in `ipaservers` group.
+
+Puppet configures the mapping before applying KDC trust changes and publishes
+the signed IPA CA after the KDC is running. Changes to the mapping alone take
+up to five minutes to take effect as the KDC cache expires.
+
+Removing a host from Terraform alone does not prevent re-enrollment. Revoke
+its Puppet certificate and disable its IPA credentials when retiring it.
 
 ### parameters
 

@@ -1,14 +1,23 @@
 #!/bin/bash
-# keep previous installation logs
-mv /var/log/ipaclient-install.log{,.$(ls /var/log/ipaclient-install.log* | wc -l)}
-if /sbin/ipa-client-install "${@}"; then
-  if grep -q "nsupdate failed" /var/log/ipaclient-install.log; then
-    /sbin/ipa-client-install --uninstall -U
-    exit 1
-  else
+set -euo pipefail
+
+ssl=/etc/puppetlabs/puppet/ssl
+ca=/run/mc-ipa-ca.crt
+
+name=$1
+shift
+log=/var/log/ipaclient-install.log
+if [[ -f $log ]]; then
+  mv -- "$log" "$log.$(date +%s)"
+fi
+if /sbin/ipa-client-install "$@" --ca-cert-file="$ca" \
+    --pkinit-identity="FILE:$ssl/certs/$name.pem,$ssl/private_keys/$name.pem" \
+    --pkinit-anchor="FILE:$ca" --pkinit-anchor="FILE:$ssl/certs/ca.pem"; then
+  if ! grep -q "nsupdate failed" "$log"; then
     exit 0
   fi
-else
-  /sbin/ipa-client-install --uninstall -U
-  exit $?
 fi
+
+# A successful rollback must not hide enrollment failure from Puppet.
+/sbin/ipa-client-install --uninstall -U
+exit 1

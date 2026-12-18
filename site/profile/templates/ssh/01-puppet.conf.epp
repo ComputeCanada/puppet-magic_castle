@@ -6,5 +6,9 @@ MACs <%= $macs.join(',') %>
 GSSAPIKexAlgorithms <%= $gssapikexalgorithms.join(',') %>
 KexAlgorithms <%= $kexalgorithms.join(',') %>
 HostKeyAlgorithms <%= $hostkeyalgorithms.join(',') %>
+<% if $host_certificate != undef { -%>
+HostCertificate <%= $host_certificate %>
+HostbasedAcceptedAlgorithms ssh-ed25519-cert-v01@openssh.com
+<% } -%>
 PubkeyAcceptedAlgorithms <%= $pubkeyacceptedalgorithms.join(',') %>
 RequiredRSASize 3072

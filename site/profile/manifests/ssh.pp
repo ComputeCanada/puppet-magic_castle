@@ -26,8 +26,8 @@ class profile::ssh::base (
     'sntrup761x25519-sha512',
   ]
   $hostkeyalgorithms = [
-    'ssh-ed25519',
     'ssh-ed25519-cert-v01@openssh.com',
+    'ssh-ed25519',
     'rsa-sha2-256',
     'rsa-sha2-512',
   ]
@@ -48,6 +48,27 @@ class profile::ssh::base (
     enable => true,
   }
 
+  # Local bootstrap has no authenticated agent. Images receive their own
+  # host identity after cloud-init provisions the final instance's keys.
+  $host_certificate = '/etc/ssh/ssh_host_ed25519_key-cert.pub'
+  $sign_host = $trusted['authenticated'] == 'remote' and !('image' in lookup('terraform.self.tags'))
+  if $sign_host {
+    $host_key = $facts.dig('ssh', 'ed25519', 'key')
+    if !$host_key {
+      fail('Missing ssh.ed25519.key fact. Provision the SSH host key before starting Puppet.')
+    }
+    file { $host_certificate:
+      ensure  => file,
+      content => profile::ssh_host_certificate($host_key),
+      owner   => 'root',
+      group   => 'root',
+      mode    => '0644',
+      require => File['/etc/ssh/ssh_host_ed25519_key.pub'],
+      before  => File['/etc/ssh/sshd_config.d/01-puppet.conf'],
+      notify  => Service['sshd'],
+    }
+  }
+
   file { '/etc/ssh/sshd_config.d':
     ensure => directory,
     owner  => 'root',
@@ -65,6 +86,7 @@ class profile::ssh::base (
         'gssapikexalgorithms'      => $gssapikexalgorithms,
         'kexalgorithms'            => $kexalgorithms,
         'hostkeyalgorithms'        => $hostkeyalgorithms,
+        'host_certificate'         => $sign_host ? { true => $host_certificate, false => undef },
         'pubkeyacceptedalgorithms' => $pubkeyacceptedalgorithms,
       },
     ),
@@ -186,34 +208,23 @@ class profile::ssh::base (
   }
 }
 
-# building /etc/ssh/ssh_known_hosts
-# for host based authentication
+# Trust the cluster CA for internal FQDNs and inventory aliases only.
 class profile::ssh::known_hosts {
-  $instances = lookup('terraform.instances')
-  $ipa_domain = lookup('profile::freeipa::base::ipa_domain')
-
-  file { '/etc/ssh/ssh_known_hosts':
-    content => '# This file is managed by Puppet',
-    owner   => 'root',
-    group   => 'root',
-    mode    => '0644',
-    replace => false,
+  if $trusted['authenticated'] == 'remote' and !('image' in lookup('terraform.self.tags')) {
+    $instances = lookup('terraform.instances')
+    $ipa_domain = lookup('profile::freeipa::base::ipa_domain')
+    $ca = file('/etc/puppetlabs/puppet/ssh-ca/ca.pub').strip
+    $ips = $instances.values.map |$host| { $host['local_ip'] }.filter |$ip| { $ip and $ip != '' }
+    $aliases = ["*.${ipa_domain}"] + $instances.keys + $ips
+    # Bound the length of known_hosts lines on large clusters.
+    $lines = $aliases.slice(128).map |$names| { "@cert-authority ${names.join(',')} ${ca}" }
+    file { '/etc/ssh/ssh_known_hosts':
+      content => join($lines + [''], "\n"),
+      owner   => 'root',
+      group   => 'root',
+      mode    => '0644',
+    }
   }
-
-  $type = 'ed25519'
-  $sshkey_to_add = Hash(
-    $instances.map |$k, $v| {
-      [
-        $k,
-        {
-          'key' => split($v['hostkeys'][$type], /\s/)[1],
-          'type' => "ssh-${type}",
-          'host_aliases' => ["${k}.${ipa_domain}"] + ( $v['local_ip'] != '' ? { true => [$v['local_ip']], false => [] }),
-          'require' => File['/etc/ssh/ssh_known_hosts'],
-        }
-      ]
-  })
-  ensure_resources('sshkey', $sshkey_to_add)
 }
 
 # @summary Enable SSH hostbased authentication on the instance including this class
@@ -264,5 +275,11 @@ class profile::ssh::hostbased_auth::client {
     ensure => present,
     host   => '*',
     value  => 'yes',
+  }
+
+  ssh_config { 'HostbasedAcceptedAlgorithms':
+    ensure => present,
+    host   => '*',
+    value  => 'ssh-ed25519-cert-v01@openssh.com',
   }
 }

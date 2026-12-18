@@ -9,6 +9,18 @@ RSpec::Core::RakeTask.new('spec:class_selection') do |task|
   task.pattern = 'spec/class_selection_spec.rb'
 end
 
+RSpec::Core::RakeTask.new('spec:ipa_signing_key') do |task|
+  task.pattern = 'spec/ipa_signing_key_spec.rb'
+end
+
+RSpec::Core::RakeTask.new('spec:jws_signed_file') do |task|
+  task.pattern = 'spec/jws_signed_file_spec.rb'
+end
+
+RSpec::Core::RakeTask.new('spec:jws_verified_file') do |task|
+  task.pattern = 'spec/jws_verified_file_spec.rb'
+end
+
 PuppetLint.configuration.send("disable_140chars")
 PuppetLint.configuration.log_format = "::%{kind} file=%{path},line=%{line},col=%{column},title=%{check}::%{message}"
 PuppetLint.configuration.fail_on_warnings = true
@@ -28,4 +40,7 @@ task :test => [
   :syntax,
   :lint,
   'spec:class_selection',
+  'spec:ipa_signing_key',
+  'spec:jws_signed_file',
+  'spec:jws_verified_file',
 ]

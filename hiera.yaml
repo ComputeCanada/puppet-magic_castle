@@ -10,8 +10,8 @@ defaults:
 hierarchy:
   - name: "Per hostname"
     globs:
-      - "user_data/hostnames/%{facts.networking.hostname}/*.yaml"
-      - "user_data/hostnames/%{facts.networking.hostname}.yaml"
+      - "user_data/hostnames/%{trusted.certname}/*.yaml"
+      - "user_data/hostnames/%{trusted.certname}.yaml"
     lookup_key: eyaml_lookup_key # eyaml backend
     options:
       pkcs7_private_key: /etc/puppetlabs/puppet/eyaml/private_key.pkcs7.pem
@@ -38,7 +38,7 @@ hierarchy:
     data_hash: terraform_self
     path: "terraform_data.yaml"
     options:
-      hostname: "%{facts.networking.hostname}"
+      hostname: "%{trusted.certname}"
   - name: "Software stack"
     path: "software_stack/%{facts.software_stack}.yaml"
   - name: "Cloud provider region"
