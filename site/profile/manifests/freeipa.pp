@@ -45,10 +45,7 @@ class profile::freeipa::client (
   include profile::sssd::client
 
   $ipa_domain = lookup('profile::freeipa::base::ipa_domain')
-  $admin_password = lookup('profile::freeipa::server::admin_password')
-  $fqdn = "${facts['networking']['hostname']}.${ipa_domain}"
-  $realm = upcase($ipa_domain)
-  $ipaddress = lookup('terraform.self.local_ip')
+  $fqdn = "${trusted['certname']}.${ipa_domain}"
 
   if $facts['virtual'] =~ /^(container|lxc).*$/ {
     file_line { 'chronyd_disable_clock_control':
@@ -116,32 +113,25 @@ class profile::freeipa::client (
 
 class profile::freeipa::client::install {
   $ipa_domain = lookup('profile::freeipa::base::ipa_domain')
-  $admin_password = lookup('profile::freeipa::server::admin_password')
-  $fqdn = "${facts['networking']['hostname']}.${ipa_domain}"
-  $realm = upcase($ipa_domain)
+  $fqdn = "${trusted['certname']}.${ipa_domain}"
   $ipaddress = lookup('terraform.self.local_ip')
-
-  # We want to wait for the FreeIPA server to be fully configured
-  # before launching the FreeIPA client install. The mechanism we
-  # found thus far to validate the server is operational is to
-  # try to fetch the SSL certificate of the host ipa on port 443.
-  # We wait at most 20 minutes - polling every 10 seconds (polling_frequency)
-  # at most 120 times (max_retries). We chose 20 minutes as it
-  # the most time require to fully configure a node with the mgmt
-  # tag as of Magic Castle 15.
-  exec { 'is_ipa-client_installed':
-    command  => ':',
-    provider => shell,
-    unless   => ['/usr/bin/test -f /etc/ipa/default.conf'],
-    notify   => Wait_for['ipa_https'],
+  $server_ip = lookup('profile::freeipa::client::server_ip')
+  $servers = lookup('terraform.instances').filter |$name, $host| { $host['local_ip'] == $server_ip }
+  if $servers.length != 1 {
+    fail("Expected exactly one FreeIPA server at ${server_ip}")
   }
-  wait_for { 'ipa_https':
-    query             => "openssl s_client -showcerts -connect ipa:443 </dev/null 2> /dev/null | openssl x509 -noout -ext subjectAltName | grep --quiet DNS:ipa.${ipa_domain}",
-    exit_code         => 0,
-    polling_frequency => 10,
-    max_retries       => 120,
-    refreshonly       => true,
-    subscribe         => [
+  $server = $servers.keys[0]
+
+  package { 'krb5-pkinit': ensure => installed }
+
+  # Wait for the signed IPA CA published after host provisioning.
+  exec { 'ipa_pkinit':
+    command   => shellquote('/sbin/mc-ipa-client-install', '--prepare', $server, $ipa_domain),
+    creates   => '/etc/ipa/default.conf',
+    tries     => 120,
+    try_sleep => 10,
+    require   => [
+      File['/sbin/mc-ipa-client-install'],
       Package['ipa-client'],
       Exec['ipa-client-uninstall_bad-hostname'],
       Exec['ipa-client-uninstall_bad-server'],
@@ -149,27 +139,25 @@ class profile::freeipa::client::install {
   }
 
   # Make sure heavy lifting operations are done before waiting on mgmt1
-  Archive <| |> -> Wait_for['ipa_https']
-  Package <| |> -> Wait_for['ipa_https']
-  Selinux::Module <| |> -> Wait_for['ipa_https']
-  Selinux::Boolean <| |> -> Wait_for['ipa_https']
-  Selinux::Exec_restorecon <| |> -> Wait_for['ipa_https']
-  Uv::Venv <| |> -> Wait_for['ipa_https']
+  Archive <| |> -> Exec['ipa_pkinit']
+  Package <| |> -> Exec['ipa_pkinit']
+  Selinux::Module <| |> -> Exec['ipa_pkinit']
+  Selinux::Boolean <| |> -> Exec['ipa_pkinit']
+  Selinux::Exec_restorecon <| |> -> Exec['ipa_pkinit']
+  Uv::Venv <| |> -> Exec['ipa_pkinit']
 
   $ipa_client_install_cmd = @("IPACLIENTINSTALL"/L)
-    /sbin/mc-ipa-client-install \
+    /sbin/mc-ipa-client-install ${trusted['certname']} \
     --domain ${ipa_domain} \
     --hostname ${fqdn} \
     --ip-address ${ipaddress} \
     --ssh-trust-dns \
     --unattended \
-    --force-join \
-    -p admin \
-    -w ${admin_password}
+    --force-join
     | IPACLIENTINSTALL
 
   exec { 'ipa-install':
-    command   => Sensitive($ipa_client_install_cmd),
+    command   => $ipa_client_install_cmd,
     tries     => 2,
     try_sleep => 60,
     require   => [
@@ -177,7 +165,7 @@ class profile::freeipa::client::install {
       File['/sbin/mc-ipa-client-install'],
       File['/etc/NetworkManager/conf.d/zzz-puppet.conf'],
       Exec['set_hostname'],
-      Wait_for['ipa_https'],
+      Exec['ipa_pkinit'],
       Augeas['sssd.conf'],
     ],
     creates   => '/etc/ipa/default.conf',
@@ -270,7 +258,7 @@ class profile::freeipa::server (
   }
 
   $realm = upcase($ipa_domain)
-  $fqdn = "${facts['networking']['hostname']}.${ipa_domain}"
+  $fqdn = "${trusted['certname']}.${ipa_domain}"
   $reverse_zone = profile::getreversezone()
   $ipaddress = lookup('terraform.self.local_ip')
   $ds_domain = regsubst($realm, '\.', '-', 'G')
@@ -290,7 +278,6 @@ class profile::freeipa::server (
     --no-host-dns \
     --no-dnssec-validation \
     --no-ui-redirect \
-    --no-pkinit \
     --no-ntp \
     --allow-zone-overlap \
     --reverse-zone=${reverse_zone} \
@@ -342,7 +329,7 @@ class profile::freeipa::server (
       { 'method': 'config_mod', 'params': [[], {'ipauserauthtype': 'otp'}]},
       { 'method': 'config_mod', 'params': [[], {'ipadefaultloginshell': '/bin/bash'}]},
       { 'method': 'pwpolicy_add', 'params': [['admins'], {'krbminpwdlife': 0, 'krbmaxpwdlife': 0, 'cospriority': 1}]},
-      { 'method': 'dnsrecord_add', 'params': [['${ipa_domain}', 'ipa'], {'cnamerecord': '${facts['networking']['hostname']}'}]},
+      { 'method': 'dnsrecord_add', 'params': [['${ipa_domain}', 'ipa'], {'cnamerecord': '${trusted['certname']}'}]},
       { 'method': 'host_add', 'params': [['ipa.${ipa_domain}'], {'force': True}]},
       { 'method': 'service_add_principal', 'params': [['HTTP/${fqdn}', 'HTTP/ipa.${ipa_domain}'], {}]},
       { 'method': 'service_add_principal', 'params': [['ldap/${fqdn}', 'ldap/ipa.${ipa_domain}'], {}]},
@@ -382,6 +369,7 @@ class profile::freeipa::server (
     ],
   }
 
+  include profile::freeipa::server::pkinit
   $instances = lookup('terraform.instances')
   $tags = unique(flatten($instances.map |$key, $values| { $values['tags'] }))
   $prefixes_tags = Hash(unique($instances.map |$key, $values| { [$values['prefix'], $values['tags']] }))

@@ -810,7 +810,21 @@ profile::freeipa::base::ipa_domain: "int.%{lookup('terraform.data.domain_name')}
 
 ## `profile::freeipa::client`
 
-This class install packages, and configures files and services of a FreeIPA client.
+This class installs packages and configures a FreeIPA client. Initial enrollment
+and re-enrollment use Kerberos PKINIT with the agent's Puppet certificate and
+private key. The client requests its own `host/<fqdn>` principal. The client
+installation command does not need an IPA administrator password.
+
+Use a Magic Castle deployment with per-host Puppet keys and inventory-based
+autosigning. The Puppet certificate name must match the short Terraform
+inventory name. FreeIPA must support `--pkinit-identity` and SSSD must support
+`LDAPU1` certificate mapping. Image builds can still skip enrollment.
+
+The client downloads a signed copy of the IPA CA from the IPA server's
+`/ipa/config/mc-ipa-ca.p7m` endpoint. It checks the signature, the signer's
+hostname, Puppet CA chain and revocation list, then verifies the HTTPS
+certificate for the IPA alias. The IPA and Puppet servers can be separate
+hosts. Both CA certificates are supplied to PKINIT.
 
 ### parameters
 
@@ -834,6 +848,20 @@ profile::freeipa::client::skip_ipa_install: false
 ## `profile::freeipa::server`
 
 This class configures files and services of a FreeIPA server.
+
+Puppet enables PKINIT on existing servers and configures the KDC to trust
+the Puppet CA and use its revocation list. The first run can restart the
+KDC. Apply the server configuration before rebuilding clients. Existing
+enrolled clients keep their current keytabs.
+
+The server pre-creates IPA hosts for inventory entries assigned
+`profile::freeipa`, including inactive pool nodes and excluding itself.
+It manages the `mc-puppet-hosts` host group and certificate mapping rule.
+The rule maps the Puppet certificate CN to the corresponding FQDN in the
+IPA domain, restricted to members of this group. Removing an inventory
+entry removes its enrollment eligibility on the next server run. Retiring
+a host still requires revoking its Puppet certificate and disabling its
+IPA credentials.
 
 ### parameters
 
