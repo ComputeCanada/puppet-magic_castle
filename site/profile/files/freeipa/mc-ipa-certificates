@@ -1,10 +1,11 @@
 #!/usr/bin/python3 -I
-"""Issue the local FreeIPA service certificates and install them without Dogtag."""
+"""Generate the FreeIPA bootstrap bundles and renew installed service certificates."""
 import argparse
 from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
 import secrets
+import shutil
 import subprocess
 import tempfile
 
@@ -17,6 +18,7 @@ from pyasn1.codec.der.encoder import encode
 
 
 STATE = Path('/var/lib/mc-ipa-ca')
+BOOTSTRAP = Path('/run/mc-ipa')
 IPA_CA = Path('/etc/ipa/ca.crt')
 RENEW_BEFORE = timedelta(days=30)
 
@@ -54,10 +56,10 @@ def certificate(cn, key, issuer, signing_key, now, expires, ca=False):
                            critical=False))
 
 
-def authority(domain, now, install):
+def authority(domain, now, generate):
     key_file = STATE / 'ca.key'
     cert_file = STATE / 'ca.crt'
-    if install and not key_file.exists() and not cert_file.exists():
+    if generate and not key_file.exists() and not cert_file.exists():
         STATE.mkdir(mode=0o700, exist_ok=True)
         key = new_key()
         cn = f'Magic Castle IPA CA - {domain}'
@@ -73,7 +75,7 @@ def authority(domain, now, install):
         ca = x509.load_pem_x509_certificate(cert_file.read_bytes())
         if key.public_key().public_numbers() != ca.public_key().public_numbers():
             raise RuntimeError('IPA CA key and certificate do not match')
-        if not install:
+        if not generate:
             from ipalib.x509 import load_certificate_list_from_file
 
             if ca not in load_certificate_list_from_file(IPA_CA):
@@ -81,10 +83,10 @@ def authority(domain, now, install):
     return key, ca
 
 
-def issue(directory, host, domain, now, expires, ca_key, ca):
+def issue(directory, host, domain, now, expires, ca_key, ca, pin=None):
     from ipalib.x509 import EKU_PKINIT_KDC
 
-    pin = secrets.token_urlsafe(32)
+    encryption = serialization.BestAvailableEncryption(pin.encode()) if pin else serialization.NoEncryption()
     bundles = {}
     for service in ('dirsrv', 'http', 'pkinit'):
         key = new_key()
@@ -104,9 +106,9 @@ def issue(directory, host, domain, now, expires, ca_key, ca):
         path = directory / f'{service}.p12'
         path.touch(mode=0o600, exist_ok=False)
         path.write_bytes(pkcs12.serialize_key_and_certificates(
-            service.encode(), key, cert, None, serialization.BestAvailableEncryption(pin.encode())))
+            service.encode(), key, cert, None, encryption))
         bundles[service] = str(path)
-    return bundles, pin
+    return bundles
 
 
 def renew(bundles, pin):
@@ -136,22 +138,19 @@ def renew(bundles, pin):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=['install', 'check', 'renew'])
+    parser.add_argument('action', choices=['generate', 'check', 'renew'])
     parser.add_argument('host')
     parser.add_argument('domain')
-    parser.add_argument('installer_args', nargs=argparse.REMAINDER)
     args = parser.parse_args()
     now = datetime.now(timezone.utc)
-    # All three certificates share a lifetime. Record the deadline only after
-    # the installer or the entire replacement and restart has succeeded.
     deadline = STATE / 'renew-at'
     if args.action == 'check':
         return 0 if deadline.is_file() and now < datetime.fromisoformat(deadline.read_text()) else 1
 
-    install = args.action == 'install'
+    generate = args.action == 'generate'
     old_mask = os.umask(0o077)
     try:
-        key, ca = authority(args.domain, now, install)
+        key, ca = authority(args.domain, now, generate)
     finally:
         os.umask(old_mask)
     ca_expiry = (ca.not_valid_after_utc if hasattr(ca, 'not_valid_after_utc')
@@ -160,24 +159,27 @@ def main():
     if expires <= now + RENEW_BEFORE:
         raise RuntimeError('IPA root CA expires within 30 days. Rotate the CA before renewing certificates.')
 
-    with tempfile.TemporaryDirectory(dir='/run', prefix='mc-ipa-') as directory:
-        bundles, pin = issue(Path(directory), args.host, args.domain, now, expires, key, ca)
-        if install:
-            command = ['/sbin/ipa-server-install', '--hostname', args.host,
-                       '--domain', args.domain, '--realm', args.domain.upper(),
-                       '--ds-password', os.environ.pop('MC_IPA_DS'),
-                       '--admin-password', os.environ.pop('MC_IPA_ADMIN'),
-                       '--ca-cert-file', str(STATE / 'ca.crt'), *args.installer_args]
-            for service, path in bundles.items():
-                command.extend([f'--{service}-cert-file', path, f'--{service}-pin', pin])
-            # Avoid including installer credentials in a CalledProcessError.
-            status = subprocess.run(command).returncode
-            if status:
-                return status
-        else:
-            renew(bundles, pin)
     pending = STATE / 'renew-at.tmp'
-    pending.write_text((expires - RENEW_BEFORE).isoformat())
+    next_renewal = (expires - RENEW_BEFORE).isoformat()
+    if generate:
+        # Replace any bundles left by an interrupted Puppet run. Puppet
+        # promotes the deadline and removes the bundles after installation.
+        if BOOTSTRAP.exists():
+            shutil.rmtree(BOOTSTRAP)
+        BOOTSTRAP.mkdir(mode=0o700)
+        try:
+            issue(BOOTSTRAP, args.host, args.domain, now, expires, key, ca)
+            pending.write_text(next_renewal)
+        except Exception:
+            shutil.rmtree(BOOTSTRAP)
+            raise
+        return 0
+
+    with tempfile.TemporaryDirectory(dir='/run', prefix='mc-ipa-') as directory:
+        pin = secrets.token_urlsafe(32)
+        bundles = issue(Path(directory), args.host, args.domain, now, expires, key, ca, pin)
+        renew(bundles, pin)
+    pending.write_text(next_renewal)
     pending.replace(deadline)
     return 0
 

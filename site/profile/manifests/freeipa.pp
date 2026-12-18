@@ -262,10 +262,32 @@ class profile::freeipa::server (
     mode   => '0700',
   }
 
-  # Keep the passwords out of the long-running certificate wrapper's argv.
-  $install = shellquote('/usr/bin/env', "MC_IPA_DS=${ds_password}", "MC_IPA_ADMIN=${admin_password}", $certificates)
-  $ipa_server_install_cmd = @("IPASERVERINSTALL"/L)
-    ${install} install ${fqdn} ${ipa_domain} \
+  exec { 'generate IPA certificates':
+    command => shellquote($certificates, 'generate', $fqdn, $ipa_domain),
+    creates => '/etc/ipa/default.conf',
+    require => [
+      Package['ipa-server-dns'],
+      File[$certificates],
+      File['/etc/hosts'],
+      File['/etc/ipa/dse-init.ldif'],
+      File['/etc/ssh/sshd_config.d'],
+    ],
+  }
+
+  # FreeIPA requires explicit empty PINs for unattended use of unencrypted
+  # bundles. A dependent File resource would skip cleanup on install failure.
+  $ipa_server_install_cmd = @("IPASERVERINSTALL"/L$)
+    trap '/usr/bin/rm -rf -- /run/mc-ipa' EXIT
+    set -- "--ds-password=\$MC_IPA_DS" "--admin-password=\$MC_IPA_ADMIN"
+    unset MC_IPA_DS MC_IPA_ADMIN
+    /sbin/ipa-server-install "\$@" \
+    --hostname=${fqdn} \
+    --domain=${ipa_domain} \
+    --realm=${realm} \
+    --ca-cert-file=/var/lib/mc-ipa-ca/ca.crt \
+    --dirsrv-cert-file=/run/mc-ipa/dirsrv.p12 --dirsrv-pin= \
+    --http-cert-file=/run/mc-ipa/http.p12 --http-pin= \
+    --pkinit-cert-file=/run/mc-ipa/pkinit.p12 --pkinit-pin= \
     --setup-dns \
     --idstart=${id_start} \
     --idmax=${id_max} \
@@ -280,20 +302,19 @@ class profile::freeipa::server (
     --allow-zone-overlap \
     --reverse-zone=${reverse_zone} \
     --dirsrv-config-file=/etc/ipa/dse-init.ldif \
-    --no_hbac_allow
+    --no_hbac_allow && \
+    /usr/bin/mv -f /var/lib/mc-ipa-ca/renew-at.tmp /var/lib/mc-ipa-ca/renew-at
     | IPASERVERINSTALL
 
   exec { 'ipa-install':
-    command => Sensitive($ipa_server_install_cmd),
+    # Exec redacts the command, but cannot redact its environment parameter.
+    command => Sensitive([
+      '/usr/bin/env', "MC_IPA_DS=${ds_password}", "MC_IPA_ADMIN=${admin_password}",
+      '/bin/sh', '-c', $ipa_server_install_cmd,
+    ]),
     creates => '/etc/ipa/default.conf',
     timeout => 0,
-    require => [
-      Package['ipa-server-dns'],
-      File[$certificates],
-      File['/etc/hosts'],
-      File['/etc/ipa/dse-init.ldif'],
-      File['/etc/ssh/sshd_config.d'],
-    ],
+    require => Exec['generate IPA certificates'],
     notify  => [
       Service['systemd-logind'],
       Service['sssd'],

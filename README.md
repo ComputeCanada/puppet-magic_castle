@@ -862,9 +862,12 @@ Existing Magic Castle clusters must rebuild FreeIPA to adopt this version.
 Finish provisioning the server before re-enrolling existing clients.
 
 Puppet installs FreeIPA without its integrated Dogtag CA. On the server,
-`mc-ipa-certificates` creates a dedicated CA and issues separate certificates
-for LDAP, HTTPS and Kerberos PKINIT. Puppet configures the KDC to trust
-the Puppet CA and use its revocation list for client authentication.
+`mc-ipa-certificates generate` creates a dedicated CA and issues separate
+certificates for LDAP, HTTPS and Kerberos PKINIT. It stages passwordless
+PKCS#12 bundles in the root-only directory `/run/mc-ipa`. Puppet runs
+`ipa-server-install` with explicit empty PINs and removes the bundles when
+the installer exits, including on failure. Puppet configures the KDC to
+trust the Puppet CA and use its revocation list for client authentication.
 
 Back up `/var/lib/mc-ipa-ca` securely with the FreeIPA server. It contains
 the private signing key, CA certificate and renewal deadline. Puppet renews
