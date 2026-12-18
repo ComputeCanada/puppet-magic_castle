@@ -49,7 +49,7 @@ class profile::freeipa::server::pkinit {
       File[$script],
       File[$config],
       Exec['ipa_regen_cert'],
-      Profile::Freeipa::Admin_exec['hbac_rules'],
+      Exec['hbac_rules'],
       Service['ipa'],
     ],
   }

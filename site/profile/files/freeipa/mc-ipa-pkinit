@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 -I
 """Reconcile local FreeIPA host self-enrollment."""
 import argparse
 import json

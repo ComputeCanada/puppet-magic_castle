@@ -316,7 +316,14 @@ class profile::freeipa::server (
     require => Exec['ipa-install'],
   }
 
+  # Run on the IPA server through the local directory socket. Keep these
+  # execs in this class so enrollment can proceed early in the catalog.
   $ipa_server_base_config = @("EOF")
+    from ipalib import api
+
+    api.bootstrap(in_server=True, context='server', confdir='/etc/ipa')
+    api.finalize()
+    api.Backend.ldap2.connect(autobind=True)
     api.Command.batch(
       { 'method': 'config_mod', 'params': [[], {'ipauserauthtype': 'otp'}]},
       { 'method': 'config_mod', 'params': [[], {'ipadefaultloginshell': '/bin/bash'}]},
@@ -329,17 +336,15 @@ class profile::freeipa::server (
     |EOF
 
   file { '/etc/ipa/ipa_server_base_config.py':
+    mode    => '0600',
     content => $ipa_server_base_config,
     require => File['/etc/ipa'],
   }
 
-  profile::freeipa::admin_exec { 'ipa_server_base_config':
-    command     => 'ipa console /etc/ipa/ipa_server_base_config.py',
+  exec { 'ipa_server_base_config':
+    command     => '/usr/bin/python3 -I /etc/ipa/ipa_server_base_config.py',
     refreshonly => true,
-    require     => [
-      File['/etc/ipa/ipa_server_base_config.py'],
-      Exec['ipa-install'],
-    ],
+    require     => Exec['ipa-install'],
     subscribe   => File['/etc/ipa/ipa_server_base_config.py'],
   }
 
@@ -356,7 +361,7 @@ class profile::freeipa::server (
     tries     => 5,
     try_sleep => 10,
     require   => [
-      Profile::Freeipa::Admin_exec['ipa_server_base_config'],
+      Exec['ipa_server_base_config'],
       Service['certmonger'],
     ],
   }
@@ -366,7 +371,7 @@ class profile::freeipa::server (
   $tags = unique(flatten($instances.map |$key, $values| { $values['tags'] }))
   $prefixes_tags = Hash(unique($instances.map |$key, $values| { [$values['prefix'], $values['tags']] }))
   file { '/etc/ipa/hbac_rules.py':
-    mode    => '0700',
+    mode    => '0600',
     content => epp(
       'profile/freeipa/hbac_rules.py',
       {
@@ -379,8 +384,8 @@ class profile::freeipa::server (
     require => File['/etc/ipa'],
   }
 
-  profile::freeipa::admin_exec { 'hbac_rules':
-    command     => 'ipa console /etc/ipa/hbac_rules.py',
+  exec { 'hbac_rules':
+    command     => '/usr/bin/python3 -I /etc/ipa/hbac_rules.py',
     refreshonly => true,
     subscribe   => [
       File['/etc/ipa/hbac_rules.py'],

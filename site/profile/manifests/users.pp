@@ -92,7 +92,7 @@ define profile::users::ldap_group (
       refreshonly => true,
       subscribe   => [
         File["/etc/ipa/group_rules_${name}.py"],
-        Profile::Freeipa::Admin_exec['hbac_rules'],
+        Exec['hbac_rules'],
         Profile::Freeipa::Admin_exec["ldap_group_${name}"],
       ],
     }
