@@ -11,41 +11,29 @@ import tempfile
 from ipalib import api, errors
 
 
-GROUP = 'mc-puppet-hosts'
+RULE = 'mc-puppet-hosts'
 SSL = Path('/etc/puppetlabs/puppet/ssl')
 CA = Path('/etc/ipa/ca.crt')
 BUNDLE = Path('/usr/share/ipa/html/mc-ipa-ca.p7m')
 
 
 def reconcile_hosts(hosts, check):
-    try:
-        group = api.Command.hostgroup_show(GROUP)['result']
-    except errors.NotFound:
+    result = api.Command.host_find(pkey_only=True, sizelimit=0)
+    existing = {entry['fqdn'][0] for entry in result['result']}
+    for fqdn in sorted(hosts - existing):
+        if result['truncated']:
+            # Directory limits can hide an existing host from the search.
+            try:
+                api.Command.host_show(fqdn)
+                continue
+            except errors.NotFound:
+                pass
         if check:
             return False
-        group = api.Command.hostgroup_add(GROUP, description='Puppet PKINIT enrollment')['result']
-
-    current = set(group.get('member_host', []))
-    if current == hosts:
-        return True
-    if check:
-        return False
-
-    # Removing a host from inventory revokes this mapping, not its IPA account.
-    if current - hosts:
-        api.Command.hostgroup_remove_member(GROUP, host=sorted(current - hosts))
-    missing = sorted(hosts - current)
-    for fqdn in missing:
         try:
             api.Command.host_add(fqdn, force=True)
         except errors.DuplicateEntry:
-            pass  # Keep existing keytabs and host metadata on upgrades.
-    if missing:
-        api.Command.hostgroup_add_member(GROUP, host=missing)
-    # IPA membership commands can return partial failures without raising.
-    actual = api.Command.hostgroup_show(GROUP)['result'].get('member_host', [])
-    if set(actual) != hosts:
-        raise RuntimeError('Failed to reconcile PKINIT host group')
+            pass  # Another process created the host after the search.
     return True
 
 
@@ -55,20 +43,20 @@ def reconcile_rule(domain, check):
         '-nameopt', 'RFC2253',
     ], text=True).strip().split('=', 1)[1]
     issuer = re.escape(subject).replace(r'\ ', ' ')
-    group_dn = f'cn={GROUP},cn=hostgroups,cn=accounts,{api.env.basedn}'
+    servers_dn = f'cn=ipaservers,cn=hostgroups,cn=accounts,{api.env.basedn}'
     rule = {
         'ipacertmapmatchrule': f'<ISSUER>^{issuer}$<SUBJECT>^CN=[a-zA-Z0-9_-]+$',
         'ipacertmapmaprule': (
-            f'LDAPU1:(&(objectClass=ipaHost)(memberOf={group_dn})'
+            f'LDAPU1:(&(objectClass=ipaHost)(!(memberOf={servers_dn}))'
             f'(fqdn={{subject_dn_component.cn}}.{domain}))'
         ),
     }
     try:
-        old = api.Command.certmaprule_show(GROUP)['result']
+        old = api.Command.certmaprule_show(RULE)['result']
     except errors.NotFound:
         if check:
             return False
-        api.Command.certmaprule_add(GROUP, **rule)
+        api.Command.certmaprule_add(RULE, **rule)
     else:
         changes = {k: v for k, v in rule.items() if old.get(k) != [v]}
         enabled = old['ipaenabledflag'][0]
@@ -77,9 +65,9 @@ def reconcile_rule(domain, check):
         if check:
             return False
         if changes:
-            api.Command.certmaprule_mod(GROUP, **changes)
+            api.Command.certmaprule_mod(RULE, **changes)
         if not enabled:
-            api.Command.certmaprule_enable(GROUP)
+            api.Command.certmaprule_enable(RULE)
     # The IPA KDC caches certificate mapping rules for five minutes.
     subprocess.run(['systemctl', 'restart', 'krb5kdc'], check=True)
     return True

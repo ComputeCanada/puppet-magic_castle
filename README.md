@@ -856,12 +856,13 @@ enrolled clients keep their current keytabs.
 
 The server pre-creates IPA hosts for inventory entries assigned
 `profile::freeipa`, including inactive pool nodes and excluding itself.
-It manages the `mc-puppet-hosts` host group and certificate mapping rule.
-The rule maps the Puppet certificate CN to the corresponding FQDN in the
-IPA domain, restricted to members of this group. Removing an inventory
-entry removes its enrollment eligibility on the next server run. Retiring
-a host still requires revoking its Puppet certificate and disabling its
-IPA credentials.
+The `mc-puppet-hosts` certificate mapping rule maps the Puppet certificate
+CN to an existing host's FQDN in the IPA domain and excludes members of
+FreeIPA's built-in `ipaservers` group. On upgrade, Puppet updates the rule
+in place and leaves the former host group unused.
+
+Removing a host from Terraform alone does not prevent re-enrollment. Revoke
+its Puppet certificate and disable its IPA credentials when retiring it.
 
 ### parameters
 
