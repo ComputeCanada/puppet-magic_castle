@@ -2,6 +2,13 @@
 # Initialize random hieradata values
 set -e
 PATH=$PATH:/opt/puppetlabs/puppet/bin
+# Keep the SSH host CA across environment updates and Puppet TLS renewals.
+ssh_ca=/etc/puppetlabs/puppet/ssh-ca
+install -d -m 0700 -o puppet -g puppet "$ssh_ca"
+if [ ! -f "$ssh_ca/ca" ]; then
+    runuser -u puppet -- ssh-keygen -q -t ed25519 -N '' -C mc-host-ca -f "$ssh_ca/ca"
+fi
+
 PKCS7_KEY="/etc/puppetlabs/puppet/eyaml/boot_public_key.pkcs7.pem"
 ENC_CMD="eyaml encrypt -o block --pkcs7-public-key=${PKCS7_KEY}"
 (
