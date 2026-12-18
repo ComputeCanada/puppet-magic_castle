@@ -14,7 +14,6 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from pyasn1.codec.der.encoder import encode
-from pyasn1.type import char, tag, univ
 
 
 STATE = Path('/var/lib/mc-ipa-ca')
@@ -23,19 +22,14 @@ RENEW_BEFORE = timedelta(days=30)
 
 
 def kdc_principal(realm):
-    """Encode krbtgt/REALM@REALM as a PKINIT KRB5PrincipalName (RFC 4556)."""
-    def explicit(number):
-        return tag.Tag(tag.tagClassContext, tag.tagFormatConstructed, number)
+    """Encode krbtgt/REALM@REALM using FreeIPA's RFC 4556 schema."""
+    from ipalib.x509 import SAN_KRB5PRINCIPALNAME, _KRB5PrincipalName
 
-    names = univ.SequenceOf(componentType=char.GeneralString()).subtype(explicitTag=explicit(1))
-    names.extend(['krbtgt', realm])
-    principal = univ.Sequence().subtype(explicitTag=explicit(1))
-    principal[0] = univ.Integer(2).subtype(explicitTag=explicit(0))
-    principal[1] = names
-    value = univ.Sequence()
-    value[0] = char.GeneralString(realm).subtype(explicitTag=explicit(0))
-    value[1] = principal
-    return x509.OtherName(x509.ObjectIdentifier('1.3.6.1.5.2.2'), encode(value))
+    principal = _KRB5PrincipalName()
+    principal['realm'] = realm
+    principal['principalName']['name-type'] = 2  # KRB5_NT_SRV_INST
+    principal['principalName']['name-string'].extend(['krbtgt', realm])
+    return x509.OtherName(x509.ObjectIdentifier(SAN_KRB5PRINCIPALNAME), encode(principal))
 
 
 def new_key():
@@ -88,6 +82,8 @@ def authority(domain, now, install):
 
 
 def issue(directory, host, domain, now, expires, ca_key, ca):
+    from ipalib.x509 import EKU_PKINIT_KDC
+
     pin = secrets.token_urlsafe(32)
     bundles = {}
     for service in ('dirsrv', 'http', 'pkinit'):
@@ -95,7 +91,7 @@ def issue(directory, host, domain, now, expires, ca_key, ca):
         names = [x509.DNSName(host)]
         if service == 'pkinit':
             names.append(kdc_principal(domain.upper()))
-            usage = x509.ObjectIdentifier('1.3.6.1.5.2.3.5')
+            usage = x509.ObjectIdentifier(EKU_PKINIT_KDC)
         else:
             names.append(x509.DNSName(f'ipa.{domain}'))
             if service == 'http':
