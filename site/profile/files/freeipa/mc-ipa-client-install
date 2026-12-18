@@ -15,10 +15,11 @@ if [[ $1 == --prepare ]]; then
     "http://$server.$domain/ipa/config/mc-ipa-ca.p7m" -o "$tmp/bundle"
   openssl cms -verify -binary -inform DER -in "$tmp/bundle" -noverify \
     -signer "$tmp/signer" -out "$tmp/ca"
-  [[ $(grep -c 'BEGIN CERTIFICATE' "$tmp/signer") == 1 ]]
-  [[ $(openssl x509 -in "$tmp/signer" -noout -subject -nameopt RFC2253) == "subject=CN=$server" ]]
+  [[ $(grep -c 'BEGIN CERTIFICATE' "$tmp/signer") == 1 ]] || exit 1
+  subject=$(openssl x509 -in "$tmp/signer" -noout -subject -nameopt RFC2253)
+  [[ $subject == "subject=CN=$server" ]] || exit 1
   openssl verify -trusted "$ssl/certs/ca.pem" -crl_check -CRLfile "$ssl/crl.pem" \
-    -purpose sslclient -verify_hostname "$server" "$tmp/signer"
+    -purpose sslclient "$tmp/signer"
   # Require the live IPA alias to serve a certificate from the signed CA.
   curl -fsS --max-time 10 --noproxy '*' --cacert "$tmp/ca" \
     "https://ipa.$domain/ipa/config/ca.crt" -o /dev/null
