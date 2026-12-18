@@ -871,9 +871,12 @@ trust the Puppet CA and use its revocation list for client authentication.
 
 Back up `/var/lib/mc-ipa-ca` securely with the FreeIPA server. It contains
 the private signing key, CA certificate and renewal deadline. Puppet renews
-the 365-day service certificates when 30 days remain and runs `ipactl restart`,
-briefly interrupting IPA services. Plan a manual CA rotation before the
-3650-day CA enters its final 30 days.
+all three 365-day service certificates together when 30 days remain. Renewal
+uses local LDAP autobind and removes its temporary bundles before running
+`ipactl restart`. Allow for an interruption to IPA services, especially if
+Apache reaches its shutdown timeout. The deadline advances only after a
+successful restart, so Puppet retries failed renewals. Plan a manual CA
+rotation before the 3650-day CA enters its final 30 days.
 
 The server pre-creates IPA hosts for inventory entries assigned
 `profile::freeipa`, including inactive pool nodes and excluding itself.

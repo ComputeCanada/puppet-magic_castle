@@ -4,7 +4,6 @@ import argparse
 from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
-import secrets
 import shutil
 import subprocess
 import tempfile
@@ -83,10 +82,9 @@ def authority(domain, now, generate):
     return key, ca
 
 
-def issue(directory, host, domain, now, expires, ca_key, ca, pin=None):
+def issue(directory, host, domain, now, expires, ca_key, ca):
     from ipalib.x509 import EKU_PKINIT_KDC
 
-    encryption = serialization.BestAvailableEncryption(pin.encode()) if pin else serialization.NoEncryption()
     bundles = {}
     for service in ('dirsrv', 'http', 'pkinit'):
         key = new_key()
@@ -106,12 +104,12 @@ def issue(directory, host, domain, now, expires, ca_key, ca, pin=None):
         path = directory / f'{service}.p12'
         path.touch(mode=0o600, exist_ok=False)
         path.write_bytes(pkcs12.serialize_key_and_certificates(
-            service.encode(), key, cert, None, encryption))
+            service.encode(), key, cert, None, serialization.NoEncryption()))
         bundles[service] = str(path)
     return bundles
 
 
-def renew(bundles, pin):
+def replace_certificates(bundles):
     # Use the replacement routines from ipa-server-certinstall over local
     # LDAP autobind so renewal needs no Directory Manager password or ticket.
     from ipalib import api
@@ -122,18 +120,12 @@ def renew(bundles, pin):
     api.Backend.ldap2.connect(autobind=True)
     try:
         ServerCertInstall.make_parser()
-        for service, option in [('http', '--http'), ('pkinit', '--kdc'), ('dirsrv', '--dirsrv')]:
-            options, args = ServerCertInstall.option_parser.parse_args([option, '--pin', pin, bundles[service]])
-            installer = ServerCertInstall(options, args)
-            if options.http:
-                installer.replace_http_cert()
-            elif options.kdc:
-                installer.replace_kdc_cert()
-            else:
-                installer.install_dirsrv_cert()
+        options, _ = ServerCertInstall.option_parser.parse_args(['--pin='])
+        ServerCertInstall(options, [bundles['http']]).replace_http_cert()
+        ServerCertInstall(options, [bundles['pkinit']]).replace_kdc_cert()
+        ServerCertInstall(options, [bundles['dirsrv']]).install_dirsrv_cert()
     finally:
         api.Backend.ldap2.disconnect()
-    subprocess.run(['/usr/sbin/ipactl', 'restart'], check=True)
 
 
 def main():
@@ -176,9 +168,11 @@ def main():
         return 0
 
     with tempfile.TemporaryDirectory(dir='/run', prefix='mc-ipa-') as directory:
-        pin = secrets.token_urlsafe(32)
-        bundles = issue(Path(directory), args.host, args.domain, now, expires, key, ca, pin)
-        renew(bundles, pin)
+        bundles = issue(Path(directory), args.host, args.domain, now, expires, key, ca)
+        replace_certificates(bundles)
+    # Discard the private bundles before restart. Only a successful restart
+    # completes renewal, even when all installed certificates are already new.
+    subprocess.run(['/usr/sbin/ipactl', 'restart'], check=True)
     pending.write_text(next_renewal)
     pending.replace(deadline)
     return 0
