@@ -2237,8 +2237,15 @@ and its inventory IP address when available. The SSH private key stays on the ho
 during signing. Local bootstrap and image builds skip certificate issuance.
 
 `bootstrap.sh` creates a dedicated SSH CA in `/etc/puppetlabs/puppet/ssh-ca`
-on the compiler. Keep the CA key pair across deployments. If multiple compilers
+on the compiler. Back up only `ca` and `ca.pub` in this directory and preserve
+them across deployments. If multiple compilers
 serve the same cluster, provision the same SSH CA on each before use.
+
+The compiler creates `ssh-ca/cache/` for issued certificates, locks and temporary
+signing files. On upgrade it moves each existing certificate into the cache
+on the next catalog request, preserving its renewal date. If the cache is
+missing, Puppet recreates it and issues fresh certificates as hosts check in.
+
 Puppet reuses each 30-day certificate for 23 days, then renews it on the next
 catalog request. A change to the host key, principals or CA triggers immediate
 reissuance. Puppet refreshes `sshd` when it replaces the certificate.

@@ -2,6 +2,7 @@
 
 require 'base64'
 require 'digest'
+require 'fileutils'
 require 'ipaddr'
 require 'tmpdir'
 
@@ -9,7 +10,7 @@ module PuppetX
   module Profile
     class SshHostCa
       def initialize(directory = '/etc/puppetlabs/puppet/ssh-ca')
-        @directory = directory
+        @cache = File.join(directory, 'cache')
         @ca = File.join(directory, 'ca')
       end
 
@@ -40,15 +41,20 @@ module PuppetX
       # rebuild, address change or CA rotation replaces the certificate at once.
       def certificate(name, key, principals)
         fingerprint = Digest::SHA256.hexdigest([File.read("#{@ca}.pub"), principals, key].join("\n"))
-        path = File.join(@directory, "#{name}-cert.pub")
-        File.open("#{path}.lock", 'w', 0600) do |lock|
+        FileUtils.mkdir_p(@cache, mode: 0700)
+        path = File.join(@cache, "#{name}-cert.pub")
+        File.open(File.join(@cache, "#{name}.lock"), 'a', 0600) do |lock|
           lock.flock(File::LOCK_EX)
+          # Preserve the original renewal deadline when upgrading a running cluster.
+          legacy = File.join(File.dirname(@ca), "#{name}-cert.pub")
+          File.rename(legacy, path) if !File.exist?(path) && File.file?(legacy)
+
           if File.file?(path) && File.mtime(path) > Time.now - 23 * 86_400
             cached = File.read(path)
             return cached if cached.end_with?(" #{fingerprint}\n")
           end
 
-          Dir.mktmpdir('issue-', @directory) do |tmp|
+          Dir.mktmpdir('issue-', @cache) do |tmp|
             File.write("#{tmp}/host.pub", "ssh-ed25519 #{key} #{fingerprint}\n")
             Puppet::Util::Execution.execute(
               ['/usr/bin/ssh-keygen', '-q', '-s', @ca, '-h', '-I', name,
