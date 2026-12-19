@@ -1,6 +1,8 @@
 class profile::ssh::base (
   Boolean $disable_passwd_auth = false,
 ) {
+  include profile::ssh::known_hosts
+
   $password_auth = $disable_passwd_auth ? { true => 'no', false => 'yes' }
   $ciphers = [
     'chacha20-poly1305@openssh.com',
@@ -250,6 +252,14 @@ class profile::ssh::known_hosts {
       group   => 'root',
       mode    => '0644',
     }
+
+    # Hosts enrolled before --no-ssh still have FreeIPA's client proxy.
+    if $facts.dig('ipa', 'installed') {
+      file { '/etc/ssh/ssh_config.d/04-ipa.conf':
+        ensure  => absent,
+        require => File['/etc/ssh/ssh_known_hosts'],
+      }
+    }
   }
 }
 
@@ -258,8 +268,6 @@ class profile::ssh::known_hosts {
 class profile::ssh::hostbased_auth::server (
   Array[String] $shosts_tags = ['login', 'node']
 ) {
-  include profile::ssh::known_hosts
-
   $instances = lookup('terraform.instances')
   $ipa_domain = lookup('profile::freeipa::base::ipa_domain')
   $hosts = $instances.filter |$k, $v| { ! intersection($v['tags'], $shosts_tags).empty }
@@ -285,8 +293,6 @@ class profile::ssh::hostbased_auth::server (
 }
 
 class profile::ssh::hostbased_auth::client {
-  include profile::ssh::known_hosts
-
   if versioncmp($::facts['os']['release']['major'], '10') == 0 {
     ensure_packages(['openssh-keysign'], { ensure => 'present' })
   }

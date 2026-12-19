@@ -2269,11 +2269,19 @@ profile::ssh::base::disable_passwd_auth: false
 
 ## `profile::ssh::known_hosts`
 
-This class manages `/etc/ssh/ssh_known_hosts` with a single `@cert-authority *`
+The base SSH profile includes this class on all enrolled instances, including
+management hosts. It manages `/etc/ssh/ssh_known_hosts` with a single `@cert-authority *`
 entry. SSH clients trust the cluster CA for all destinations, including external
 hosts. OpenSSH still requires the requested name or IP to match a certificate
 principal. Protect the CA private key because anyone who obtains it can issue
 certificates for external hosts.
+
+FreeIPA server and client installations skip DNS SSHFP publication and leave
+existing SSHFP records in place. Puppet manages OpenSSH client settings. SSH
+connects directly without the SSSD host-key proxy or automatic DNS SSHFP
+verification. On previously enrolled hosts, Puppet removes the FreeIPA client
+drop-in `/etc/ssh/ssh_config.d/04-ipa.conf` after installing the CA. The SSH
+server still uses SSSD to retrieve users' authorized keys.
 
 Terraform no longer needs to publish SSH host keys to Puppet. The separate
 `puppet_public_key` inventory entries are still required for Puppet autosigning.
@@ -2303,11 +2311,6 @@ and uses `/etc/ssh/shosts.equiv` to restrict source hosts by tag.
 profile::ssh::hostbased_auth::server::shosts_tags: ['login', 'node']
 ```
 </details>
-
-### dependency
-
-When `profile::ssh::hostbased_auth::server` is included, this class is included too:
-- [`profile::ssh::known_hosts`](#profilesshknown_hosts)
 
 ## `profile::users::ldap`
 

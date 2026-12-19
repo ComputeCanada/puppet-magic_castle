@@ -144,7 +144,8 @@ class profile::freeipa::client::install {
     --domain ${ipa_domain} \
     --hostname ${fqdn} \
     --ip-address ${ipaddress} \
-    --ssh-trust-dns \
+    --no-ssh \
+    --no-dns-sshfp \
     --unattended \
     --force-join
     | IPACLIENTINSTALL
@@ -168,14 +169,6 @@ class profile::freeipa::client::install {
     ],
   }
   Exec['ipa-install'] -> Nfs::Client::Mount <| |>
-
-  file_line { 'ssh_known_hosts':
-    ensure    => present,
-    path      => '/etc/ssh/ssh_config.d/04-ipa.conf',
-    match     => '^GlobalKnownHostsFile',
-    line      => 'GlobalKnownHostsFile /var/lib/sss/pubconf/known_hosts /etc/ssh/ssh_known_hosts',
-    subscribe => Exec['ipa-install'],
-  }
 
   # If the ipa-server is reinstalled, the ipa-client needs to be reinstalled too.
   # The installation is only done if the certificate on the ipa-server no
@@ -291,7 +284,8 @@ class profile::freeipa::server (
     --setup-dns \
     --idstart=${id_start} \
     --idmax=${id_max} \
-    --ssh-trust-dns \
+    --no-ssh \
+    --no-dns-sshfp \
     --unattended \
     --auto-forwarders \
     --ip-address=${ipaddress} \

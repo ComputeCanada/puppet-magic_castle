@@ -120,13 +120,17 @@ RSpec.describe PuppetX::Profile::SshHostCa do
     allow(Puppet::FileSystem).to receive(:exist?).with(path).and_return(true)
     allow(Puppet::FileSystem).to receive(:read_preserve_line_endings).and_call_original
     allow(Puppet::FileSystem).to receive(:read_preserve_line_endings).with(path).and_return(public_key)
-    Puppet::Pal.in_tmp_environment('ssh_test', modulepath: [File.expand_path('../site', __dir__)], facts: {}) do |pal|
+    facts = { 'ipa' => { 'installed' => true } }
+    Puppet::Pal.in_tmp_environment('ssh_test', modulepath: [File.expand_path('../site', __dir__)], facts: facts) do |pal|
       pal.with_catalog_compiler do |compiler|
         expect(compiler.call_function('profile::ssh_host_certificate', key)).to eq(issue)
         compiler.evaluate_string('include profile::ssh::known_hosts')
         compiler.compile_additions
-        file = compiler.catalog_data_hash['resources'].find { |r| r['title'] == '/etc/ssh/ssh_known_hosts' }
+        resources = compiler.catalog_data_hash['resources']
+        file = resources.find { |r| r['title'] == '/etc/ssh/ssh_known_hosts' }
         expect(file['parameters']['content']).to eq("@cert-authority * #{public_key}")
+        legacy = resources.find { |r| r['title'] == '/etc/ssh/ssh_config.d/04-ipa.conf' }
+        expect(legacy['parameters']['ensure']).to eq('absent')
       end
     end
   end
