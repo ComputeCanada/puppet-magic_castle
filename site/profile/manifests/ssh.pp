@@ -240,18 +240,12 @@ class profile::ssh::base (
   }
 }
 
-# Trust the cluster CA for internal FQDNs and inventory aliases only.
+# OpenSSH checks the requested host against the signed certificate principals.
 class profile::ssh::known_hosts {
   if $trusted['authenticated'] == 'remote' and !('image' in lookup('terraform.self.tags')) {
-    $instances = lookup('terraform.instances')
-    $ipa_domain = lookup('profile::freeipa::base::ipa_domain')
     $ca = file('/etc/puppetlabs/puppet/ssh-ca/ca.pub').strip
-    $ips = $instances.values.map |$host| { $host['local_ip'] }.filter |$ip| { $ip and $ip != '' }
-    $aliases = ["*.${ipa_domain}"] + $instances.keys + $ips
-    # Bound the length of known_hosts lines on large clusters.
-    $lines = $aliases.slice(128).map |$names| { "@cert-authority ${names.join(',')} ${ca}" }
     file { '/etc/ssh/ssh_known_hosts':
-      content => join($lines + [''], "\n"),
+      content => "@cert-authority * ${ca}\n",
       owner   => 'root',
       group   => 'root',
       mode    => '0644',

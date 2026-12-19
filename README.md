@@ -2262,8 +2262,12 @@ profile::ssh::base::disable_passwd_auth: false
 
 ## `profile::ssh::known_hosts`
 
-This class manages the entire `/etc/ssh/ssh_known_hosts` file. It trusts the
-SSH host CA for the internal domain, inventory short names and internal IPs.
+This class manages `/etc/ssh/ssh_known_hosts` with a single `@cert-authority *`
+entry. SSH clients trust the cluster CA for all destinations, including external
+hosts. OpenSSH still requires the requested name or IP to match a certificate
+principal. Protect the CA private key because anyone who obtains it can issue
+certificates for external hosts.
+
 Terraform no longer needs to publish SSH host keys to Puppet. The separate
 `puppet_public_key` inventory entries are still required for Puppet autosigning.
 
