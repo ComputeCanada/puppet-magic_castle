@@ -381,22 +381,25 @@ class profile::freeipa::server (
     require => [File[$certificates], Service['ipa']],
   }
 
-  include profile::freeipa::server::pkinit
   $instances = lookup('terraform.instances')
-  $tags = unique(flatten($instances.map |$key, $values| { $values['tags'] }))
-  $prefixes_tags = Hash(unique($instances.map |$key, $values| { [$values['prefix'], $values['tags']] }))
+  $hostnames = unique(profile::gethostnames_with_class('profile::freeipa') + [$trusted['certname']])
+  $hosts = Hash($hostnames.map |$name| {
+    [$name, $instances[$name]['tags']]
+  })
+  class { 'profile::freeipa::server::pkinit':
+    hosts => $hosts,
+  }
+
   file { '/etc/ipa/hbac_rules.py':
     mode    => '0600',
     content => epp(
       'profile/freeipa/hbac_rules.py',
       {
-        'tags'          => $tags,
-        'prefixes_tags' => $prefixes_tags,
-        'ipa_domain'    => $ipa_domain,
+        'tags'          => unique(flatten($hosts.values)).sort,
         'hbac_services' => $hbac_services,
       }
     ),
-    require => File['/etc/ipa'],
+    require => Exec['configure IPA host enrollment'],
   }
 
   exec { 'hbac_rules':

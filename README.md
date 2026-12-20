@@ -884,6 +884,17 @@ The `mc-puppet-hosts` certificate mapping rule maps the Puppet certificate
 CN to an existing host's FQDN in the IPA domain and excludes members of
 FreeIPA's built-in `ipaservers` group.
 
+Puppet reconciles direct FreeIPA host-group memberships on every run using
+the tags of those inventory entries and the IPA server itself. The server
+participates in HBAC without using client self-enrollment. Each tag group
+has the description `Managed by Magic Castle`. Puppet removes extra direct
+members, including manual additions, and empties retired groups while keeping
+their HBAC references. Use separate groups for administrator-managed access.
+User-group automembership is independent of this process.
+
+MC17 assumes a fresh FreeIPA installation. Puppet refuses to take over an
+unmarked group with the same name as an inventory tag.
+
 Puppet configures the mapping before applying KDC trust changes and publishes
 the signed IPA CA after the KDC is running. Changes to the mapping alone take
 up to five minutes to take effect as the KDC cache expires.

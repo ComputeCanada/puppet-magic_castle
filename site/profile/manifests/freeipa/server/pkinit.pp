@@ -1,8 +1,9 @@
 # Trust Puppet client identities only in the KDC. Publish the IPA CA last.
-class profile::freeipa::server::pkinit {
+class profile::freeipa::server::pkinit (
+  Hash[String, Array[String]] $hosts,
+) {
   $ssl = '/etc/puppetlabs/puppet/ssl'
   $kdc = '/var/kerberos/krb5kdc'
-  $hosts = profile::gethostnames_with_class('profile::freeipa') - [$trusted['certname']]
 
   $trust = {
     'puppet-ca.pem'  => ['pkinit_anchors', 'certs/ca.pem'],
@@ -12,7 +13,7 @@ class profile::freeipa::server::pkinit {
     file { "${kdc}/${name}":
       source  => "file://${ssl}/${settings[1]}",
       mode    => '0644',
-      require => Exec['configure IPA host enrollment'],
+      require => Exec['hbac_rules'],
       notify  => Service['krb5kdc'],
     }
     file_line { "KDC ${name}":
@@ -50,7 +51,6 @@ class profile::freeipa::server::pkinit {
       File[$config],
       Exec['ipa_server_base_config'],
       Exec['renew IPA service certificates'],
-      Exec['hbac_rules'],
       Service['ipa'],
     ],
   }
