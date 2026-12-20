@@ -264,17 +264,19 @@ class profile::ssh::known_hosts {
 }
 
 # @summary Enable SSH hostbased authentication on the instance including this class
-# @param shosts_tags Tags of instances that can connect this server using hostbased authentication
+# @param shosts_tags FreeIPA tag netgroups allowed to initiate host-based authentication
 class profile::ssh::hostbased_auth::server (
-  Array[String] $shosts_tags = ['login', 'node']
+  Array[Pattern[/\A[a-zA-Z0-9_.-]+\z/]] $shosts_tags = ['login', 'node']
 ) {
-  $instances = lookup('terraform.instances')
-  $ipa_domain = lookup('profile::freeipa::base::ipa_domain')
-  $hosts = $instances.filter |$k, $v| { ! intersection($v['tags'], $shosts_tags).empty }
-  $shosts = join($hosts.map |$k, $v| { "${k}.${ipa_domain}" }, "\n")
+  # FreeIPA exposes each host group as a netgroup through SSSD.
+  $netgroups = $shosts_tags.map |$tag| { "+@${tag.downcase}\n" }
 
   file { '/etc/ssh/shosts.equiv':
-    content => $shosts,
+    ensure  => file,
+    owner   => 'root',
+    group   => 'root',
+    mode    => '0644',
+    content => join($netgroups, ''),
   }
 
   sshd_config { 'HostbasedAuthentication':

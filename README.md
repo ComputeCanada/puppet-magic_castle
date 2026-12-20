@@ -2306,14 +2306,18 @@ using [SSH hostbased authentication](https://en.wikibooks.org/wiki/OpenSSH/Cookb
 ## `profile::ssh::hostbased_auth::server`
 
 This class enables [SSH hostbased authentication](https://en.wikibooks.org/wiki/OpenSSH/Cookbook/Host-based_Authentication)
-on the instance including it. The server accepts Ed25519 host certificates
-and uses `/etc/ssh/shosts.equiv` to restrict source hosts by tag.
+on the instance including it. The server requires an Ed25519 host certificate
+and checks the source host against the FreeIPA netgroups listed in
+`/etc/ssh/shosts.equiv`. The default entries are `+@login` and `+@node`.
+SSSD resolves group membership through NSS. Use `getent netgroup login` on
+the destination to check which hosts it recognizes. Membership changes take
+effect as SSSD refreshes its cache, without rewriting the file.
 
 ### parameter
 
 | Variable      | Description                                                                     | Type          |
 | :------------ | :------------------------------------------------------------------------------ | :------------ |
-| `shosts_tags` | Tags of instances that can connect this server using hostbased authentication   | Array[String] |
+| `shosts_tags` | Source tags to allow as netgroups. An empty list grants no access through this file. | Array[String] |
 
 <details>
 <summary>default values</summary>

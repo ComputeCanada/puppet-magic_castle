@@ -4,6 +4,43 @@ require 'puppet_pal'
 require 'yaml'
 require_relative '../site/profile/lib/puppet_x/profile/ssh_host_ca'
 
+RSpec.describe 'profile::ssh::hostbased_auth::server' do
+  def shosts(tags = nil)
+    Puppet.initialize_settings unless Puppet.settings.global_defaults_initialized?
+    Puppet::Pal.in_tmp_environment('netgroup_test', modulepath: [File.expand_path('../site', __dir__)], facts: {}) do |pal|
+      pal.with_catalog_compiler do |compiler|
+        compiler.evaluate_string(<<~PUPPET)
+          define sshd_config($ensure, $value) {}
+          define selinux::boolean() {}
+          service { 'sshd': ensure => running }
+          class { 'profile::ssh::hostbased_auth::server':
+            #{tags.nil? ? '' : "shosts_tags => #{tags.inspect},"}
+          }
+        PUPPET
+        compiler.compile_additions
+        file = compiler.catalog_data_hash['resources'].find { |r| r['title'] == '/etc/ssh/shosts.equiv' }
+        file['parameters']['content']
+      end
+    end
+  end
+
+  it 'uses the default netgroups without a Terraform inventory' do
+    expect(shosts).to eq("+@login\n+@node\n")
+  end
+
+  it 'matches the lowercase FreeIPA group names for custom tags' do
+    expect(shosts(%w[GPU batch-2])).to eq("+@gpu\n+@batch-2\n")
+  end
+
+  it 'leaves an empty allowlist empty' do
+    expect(shosts([])).to eq('')
+  end
+
+  it 'rejects tags containing additional authorization entries' do
+    expect { shosts(["login\n+@other"]) }.to raise_error(/shosts_tags/)
+  end
+end
+
 RSpec.describe PuppetX::Profile::SshHostCa do
   let(:trusted) { { 'authenticated' => 'remote', 'certname' => 'node1' } }
   let(:instances) { { 'node1' => { 'local_ip' => '192.0.2.1' } } }
